@@ -9,6 +9,10 @@ export declare function handleRedisUnavailable(): Promise<void>;
  */
 export declare function isRedisAvailable(): boolean;
 /**
+ * BullMQ requires Redis >= 5.0.0 (Streams support).
+ */
+export declare function isBullMqAvailable(): boolean;
+/**
  * Get the singleton Redis client. Creates one lazily if it doesn't exist.
  */
 export declare function getRedisClient(): Redis;

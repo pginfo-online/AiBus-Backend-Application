@@ -168,8 +168,8 @@ async function shutdownQueues() {
  * Add a job to a queue. Gracefully degrades if Redis is unavailable.
  */
 async function addJob(queueName, jobName, data, options) {
-    if (!(0, redis_1.isRedisAvailable)()) {
-        queueLogger.debug({ queue: queueName, jobName }, 'Redis unavailable; skipping job enqueue (operating in degraded queue mode)');
+    if (!(0, redis_1.isBullMqAvailable)()) {
+        queueLogger.debug({ queue: queueName, jobName }, 'BullMQ unavailable (Redis offline or version < 5.0.0); skipping job enqueue');
         return null;
     }
     try {

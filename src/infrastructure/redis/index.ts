@@ -12,6 +12,7 @@ export const MAX_REDIS_RETRY_ATTEMPTS = 5;
 let redisClient: Redis | null = null;
 let isRedisHealthy = false;
 let isShuttingDownRedis = false;
+let detectedRedisMajorVersion = 7;
 
 /**
  * Determine if TLS is required (either explicit REDIS_TLS=true or rediss:// protocol)
@@ -129,6 +130,13 @@ export function isRedisAvailable(): boolean {
 }
 
 /**
+ * BullMQ requires Redis >= 5.0.0 (Streams support).
+ */
+export function isBullMqAvailable(): boolean {
+  return isRedisAvailable() && detectedRedisMajorVersion >= 5;
+}
+
+/**
  * Get the singleton Redis client. Creates one lazily if it doesn't exist.
  */
 export function getRedisClient(): Redis {
@@ -178,7 +186,16 @@ export async function connectRedis(maxAttempts = MAX_REDIS_RETRY_ATTEMPTS): Prom
       const pingResult = await client.ping();
       if (pingResult === 'PONG') {
         isRedisHealthy = true;
-        redisLogger.info({ attempt }, 'Redis connected and verified successfully');
+        try {
+          const infoStr = await client.info('server');
+          const verMatch = infoStr.match(/redis_version:(\d+)\./);
+          if (verMatch) {
+            detectedRedisMajorVersion = Number(verMatch[1]);
+          }
+        } catch {
+          // Keep default if INFO is restricted
+        }
+        redisLogger.info({ attempt, redisMajorVersion: detectedRedisMajorVersion }, 'Redis connected and verified successfully');
         return true;
       }
     } catch (error: any) {

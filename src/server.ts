@@ -2,7 +2,7 @@ import { createApp } from './app';
 import { env } from './config/env';
 import { logger } from './infrastructure/logger';
 import { connectDatabase, disconnectDatabase } from './infrastructure/database';
-import { connectRedis, disconnectRedis, isRedisAvailable } from './infrastructure/redis';
+import { connectRedis, disconnectRedis, isRedisAvailable, isBullMqAvailable } from './infrastructure/redis';
 import { shutdownQueues } from './infrastructure/queues';
 import { startRecoveryLoop } from './jobs/recoveryLoop';
 import { initializeWorkers } from './jobs';
@@ -45,8 +45,14 @@ async function bootstrap() {
     try {
       const redisConnected = await connectRedis(5);
       if (redisConnected) {
-        serverLogger.info('Redis connected successfully; initializing background workers');
-        initializeWorkers();
+        if (isBullMqAvailable()) {
+          serverLogger.info('Redis connected successfully; initializing background workers');
+          initializeWorkers();
+        } else {
+          serverLogger.warn(
+            'Redis connected, but version is < 5.0.0; skipping BullMQ background workers while keeping Redis cache & locks active'
+          );
+        }
       } else {
         serverLogger.warn(
           'Redis is unavailable after 5 attempts; continuing in degraded mode (caching/queues disabled)'

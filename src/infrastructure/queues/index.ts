@@ -1,5 +1,5 @@
 import { Queue, Worker, QueueEvents, Job, WorkerOptions } from 'bullmq';
-import { createBullMQConnection, isRedisAvailable, Redis } from '../redis';
+import { createBullMQConnection, isRedisAvailable, isBullMqAvailable, Redis } from '../redis';
 import { env } from '../../config/env';
 import { logger } from '../logger';
 import { QueueName } from '../../shared/constants';
@@ -206,10 +206,10 @@ export async function addJob<T>(
     jobId?: string; // For idempotent jobs
   }
 ): Promise<Job<T> | null> {
-  if (!isRedisAvailable()) {
+  if (!isBullMqAvailable()) {
     queueLogger.debug(
       { queue: queueName, jobName },
-      'Redis unavailable; skipping job enqueue (operating in degraded queue mode)'
+      'BullMQ unavailable (Redis offline or version < 5.0.0); skipping job enqueue'
     );
     return null;
   }

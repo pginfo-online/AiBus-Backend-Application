@@ -42,8 +42,13 @@ async function bootstrap() {
         try {
             const redisConnected = await (0, redis_1.connectRedis)(5);
             if (redisConnected) {
-                serverLogger.info('Redis connected successfully; initializing background workers');
-                (0, jobs_1.initializeWorkers)();
+                if ((0, redis_1.isBullMqAvailable)()) {
+                    serverLogger.info('Redis connected successfully; initializing background workers');
+                    (0, jobs_1.initializeWorkers)();
+                }
+                else {
+                    serverLogger.warn('Redis connected, but version is < 5.0.0; skipping BullMQ background workers while keeping Redis cache & locks active');
+                }
             }
             else {
                 serverLogger.warn('Redis is unavailable after 5 attempts; continuing in degraded mode (caching/queues disabled)');
