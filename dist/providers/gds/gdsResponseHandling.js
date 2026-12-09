@@ -9,7 +9,11 @@ const errors_1 = require("../../shared/errors");
 function installGdsResponseHandling(client) {
     client.interceptors.response.use((response) => {
         if (response.data?.success === false || response.data?.Error) {
-            throw new errors_1.ProviderError('GDS', 'Partner rejected the request');
+            const gdsMsg = response.data?.Error?.Msg ||
+                response.data?.Error?.Message ||
+                response.data?.Message ||
+                'Partner rejected the request';
+            throw new errors_1.ProviderError('GDS', String(gdsMsg));
         }
         return response;
     }, async (error) => {

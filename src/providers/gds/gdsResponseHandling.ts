@@ -4,7 +4,12 @@ import { ProviderError } from '../../shared/errors';
 export function installGdsResponseHandling(client: AxiosInstance): void {
   client.interceptors.response.use((response) => {
     if (response.data?.success === false || response.data?.Error) {
-      throw new ProviderError('GDS', 'Partner rejected the request');
+      const gdsMsg =
+        response.data?.Error?.Msg ||
+        response.data?.Error?.Message ||
+        response.data?.Message ||
+        'Partner rejected the request';
+      throw new ProviderError('GDS', String(gdsMsg));
     }
     return response;
   }, async (error: unknown) => {
