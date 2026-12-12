@@ -175,6 +175,19 @@ class AuthService {
     memoryOtpStore = new Map();
     memoryCooldownStore = new Map();
     memoryCountStore = new Map();
+    otpStorageUnavailable(cause) {
+        return new errors_1.AppError({
+            code: 'OTP_STORAGE_UNAVAILABLE',
+            message: 'OTP verification is temporarily unavailable. Please try again shortly.',
+            statusCode: 503,
+            cause,
+        });
+    }
+    requireSharedOtpStorage() {
+        if (env_1.isProduction && !(0, redis_1.isRedisAvailable)()) {
+            throw this.otpStorageUnavailable();
+        }
+    }
     hashOtp(phone, otp) {
         return crypto_1.default
             .createHmac('sha256', env_1.env.JWT_ACCESS_SECRET)
@@ -207,10 +220,14 @@ class AuthService {
                     return null;
                 return JSON.parse(raw);
             }
-            catch {
-                // Fallback to memory store if Redis query fails
+            catch (error) {
+                if (env_1.isProduction) {
+                    throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+                }
             }
         }
+        if (env_1.isProduction)
+            throw this.otpStorageUnavailable();
         const mem = this.memoryOtpStore.get(phone);
         if (!mem)
             return null;
@@ -227,10 +244,14 @@ class AuthService {
                 await redis.set(`otp:${phone}`, JSON.stringify(record), 'EX', ttlSeconds);
                 return;
             }
-            catch {
-                // Fallback to memory store
+            catch (error) {
+                if (env_1.isProduction) {
+                    throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+                }
             }
         }
+        if (env_1.isProduction)
+            throw this.otpStorageUnavailable();
         this.memoryOtpStore.set(phone, record);
     }
     async deleteOtpRecord(phone) {
@@ -238,11 +259,16 @@ class AuthService {
             try {
                 const redis = (0, redis_1.getRedisClient)();
                 await redis.del(`otp:${phone}`);
+                return;
             }
-            catch {
-                // Ignore error on delete
+            catch (error) {
+                if (env_1.isProduction) {
+                    throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+                }
             }
         }
+        if (env_1.isProduction)
+            throw this.otpStorageUnavailable();
         this.memoryOtpStore.delete(phone);
     }
     async incrementOtpAttempts(phone, currentRecord) {
@@ -256,6 +282,7 @@ class AuthService {
      * Fast onboarding: Request OTP for a phone number
      */
     async sendOtp(input, ipAddress) {
+        this.requireSharedOtpStorage();
         const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
         // 1. Check Resend Cooldown (e.g. 30 seconds)
         if ((0, redis_1.isRedisAvailable)()) {
@@ -274,6 +301,9 @@ class AuthService {
             catch (err) {
                 if (err instanceof errors_1.AppError)
                     throw err;
+                if (env_1.isProduction) {
+                    throw this.otpStorageUnavailable(err instanceof Error ? err : undefined);
+                }
             }
         }
         else {
@@ -307,6 +337,9 @@ class AuthService {
             catch (err) {
                 if (err instanceof errors_1.AppError)
                     throw err;
+                if (env_1.isProduction) {
+                    throw this.otpStorageUnavailable(err instanceof Error ? err : undefined);
+                }
             }
         }
         else {
@@ -368,6 +401,7 @@ class AuthService {
      * Fast onboarding: Verify OTP and log in / auto-register user
      */
     async verifyOtp(input, deviceInfo, ipAddress) {
+        this.requireSharedOtpStorage();
         const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
         // 1. Fetch OTP record
         const record = await this.getOtpRecord(cleanPhone);

@@ -22,6 +22,8 @@ export declare class AuthService {
     private memoryOtpStore;
     private memoryCooldownStore;
     private memoryCountStore;
+    private otpStorageUnavailable;
+    private requireSharedOtpStorage;
     private hashOtp;
     private verifyHash;
     private generateNumericOtp;

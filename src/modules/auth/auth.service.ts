@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
-import { env, isTest } from '../../config/env';
+import { env, isProduction, isTest } from '../../config/env';
 import { getPrismaClient } from '../../infrastructure/database';
 import { getRedisClient, isRedisAvailable } from '../../infrastructure/redis';
 import { dreamzSmsProvider } from '../../providers/sms';
@@ -238,6 +238,21 @@ export class AuthService {
   private memoryCooldownStore = new Map<string, number>();
   private memoryCountStore = new Map<string, { count: number; resetAt: number }>();
 
+  private otpStorageUnavailable(cause?: Error): AppError {
+    return new AppError({
+      code: 'OTP_STORAGE_UNAVAILABLE',
+      message: 'OTP verification is temporarily unavailable. Please try again shortly.',
+      statusCode: 503,
+      cause,
+    });
+  }
+
+  private requireSharedOtpStorage(): void {
+    if (isProduction && !isRedisAvailable()) {
+      throw this.otpStorageUnavailable();
+    }
+  }
+
   private hashOtp(phone: string, otp: string): string {
     return crypto
       .createHmac('sha256', env.JWT_ACCESS_SECRET)
@@ -269,10 +284,13 @@ export class AuthService {
         const raw = await redis.get(`otp:${phone}`);
         if (!raw) return null;
         return JSON.parse(raw) as StoredOtpData;
-      } catch {
-        // Fallback to memory store if Redis query fails
+      } catch (error) {
+        if (isProduction) {
+          throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+        }
       }
     }
+    if (isProduction) throw this.otpStorageUnavailable();
     const mem = this.memoryOtpStore.get(phone);
     if (!mem) return null;
     if (Date.now() > mem.expiresAt) {
@@ -288,10 +306,13 @@ export class AuthService {
         const redis = getRedisClient();
         await redis.set(`otp:${phone}`, JSON.stringify(record), 'EX', ttlSeconds);
         return;
-      } catch {
-        // Fallback to memory store
+      } catch (error) {
+        if (isProduction) {
+          throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+        }
       }
     }
+    if (isProduction) throw this.otpStorageUnavailable();
     this.memoryOtpStore.set(phone, record);
   }
 
@@ -300,10 +321,14 @@ export class AuthService {
       try {
         const redis = getRedisClient();
         await redis.del(`otp:${phone}`);
-      } catch {
-        // Ignore error on delete
+        return;
+      } catch (error) {
+        if (isProduction) {
+          throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+        }
       }
     }
+    if (isProduction) throw this.otpStorageUnavailable();
     this.memoryOtpStore.delete(phone);
   }
 
@@ -328,6 +353,7 @@ export class AuthService {
     resendCooldownSeconds: number;
     debugOtp?: string;
   }> {
+    this.requireSharedOtpStorage();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
 
     // 1. Check Resend Cooldown (e.g. 30 seconds)
@@ -345,6 +371,9 @@ export class AuthService {
         }
       } catch (err: any) {
         if (err instanceof AppError) throw err;
+        if (isProduction) {
+          throw this.otpStorageUnavailable(err instanceof Error ? err : undefined);
+        }
       }
     } else {
       const cooldownUntil = this.memoryCooldownStore.get(cleanPhone);
@@ -375,6 +404,9 @@ export class AuthService {
         }
       } catch (err: any) {
         if (err instanceof AppError) throw err;
+        if (isProduction) {
+          throw this.otpStorageUnavailable(err instanceof Error ? err : undefined);
+        }
       }
     } else {
       const now = Date.now();
@@ -443,6 +475,7 @@ export class AuthService {
     deviceInfo?: string,
     ipAddress?: string
   ): Promise<{ user: any; tokens: AuthTokens; isNewUser: boolean }> {
+    this.requireSharedOtpStorage();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
 
     // 1. Fetch OTP record

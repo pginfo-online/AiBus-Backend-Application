@@ -10,9 +10,9 @@ import { processRefund, reconcileBooking } from "./index";
 export async function recoverTransactions() {
   const db = getPrismaClient();
   const cutoff = new Date(Date.now() - 120000);
-  const [payments, bookings, refunds, expired, cancellations, tickets] =
-    await Promise.all([
-      db.payment.findMany({
+  // Avoid opening several pooler connections concurrently for independent
+  // bounded scans. The recovery work itself can fan out afterward.
+  const payments = await db.payment.findMany({
         where: {
           gateway: "RAZORPAY",
           status: { in: ["PENDING", "PROCESSING", "FAILED", "TIMED_OUT"] },
@@ -22,8 +22,8 @@ export async function recoverTransactions() {
         },
         orderBy: { updatedAt: "asc" },
         take: 20,
-      }),
-      db.booking.findMany({
+      });
+  const bookings = await db.booking.findMany({
         where: {
           status: {
             in: ["PAYMENT_SUCCESS", "BOOKING_REQUESTED", "BOOKING_UNKNOWN"],
@@ -32,8 +32,8 @@ export async function recoverTransactions() {
         },
         orderBy: { updatedAt: "asc" },
         take: 20,
-      }),
-      db.refund.findMany({
+      });
+  const refunds = await db.refund.findMany({
         where: {
           destination: "ORIGINAL_PAYMENT_METHOD",
           status: { in: ["PENDING", "PROCESSING", "FAILED"] },
@@ -41,8 +41,8 @@ export async function recoverTransactions() {
         },
         orderBy: { updatedAt: "asc" },
         take: 20,
-      }),
-      db.seatHold.findMany({
+      });
+  const expired = await db.seatHold.findMany({
         where: {
           status: { in: ["ACTIVE", "EXPIRED"] },
           expiresAt: { lt: new Date(Date.now() - 90000) },
@@ -53,19 +53,18 @@ export async function recoverTransactions() {
         select: { bookingId: true },
         orderBy: { expiresAt: "asc" },
         take: 20,
-      }),
-      db.cancellation.findMany({
+      });
+  const cancellations = await db.cancellation.findMany({
         where: { status: "REQUESTED", updatedAt: { lt: cutoff } },
         orderBy: { updatedAt: "asc" },
         take: 20,
-      }),
-      db.booking.findMany({
+      });
+  const tickets = await db.booking.findMany({
         where: { status: "CONFIRMED", ticketEnrichedAt: null },
         orderBy: { updatedAt: "asc" },
         take: 10,
         select: { id: true },
-      }),
-    ]);
+      });
   const tasks = [
     ...tickets.map(
       (ticket) => () =>

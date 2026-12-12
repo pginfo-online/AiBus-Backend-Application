@@ -13,9 +13,27 @@ let prisma: PrismaClient;
 function buildPrismaDatasourceUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
+    const isSupabasePooler = parsed.hostname.endsWith('.pooler.supabase.com');
+
+    // Session poolers (port 5432) cap concurrent clients and are not the
+    // recommended runtime mode for serverless or repeatedly spawning workers.
+    // Use Supabase's transaction pooler (port 6543) and PgBouncer mode.
+    if (isSupabasePooler && parsed.port === '5432') {
+      parsed.port = '6543';
+      parsed.searchParams.set('pgbouncer', 'true');
+    }
+
+    if (isSupabasePooler && parsed.port === '6543') {
+      parsed.searchParams.set('pgbouncer', 'true');
+    }
+
+    const poolMax = isSupabasePooler
+      ? Math.min(env.DATABASE_POOL_MAX, 5)
+      : env.DATABASE_POOL_MAX;
+
     // Configure connection limit if not explicitly set in DATABASE_URL
     if (!parsed.searchParams.has('connection_limit')) {
-      parsed.searchParams.set('connection_limit', String(env.DATABASE_POOL_MAX));
+      parsed.searchParams.set('connection_limit', String(poolMax));
     }
     // Configure pool timeout (seconds) if not set
     if (!parsed.searchParams.has('pool_timeout')) {
