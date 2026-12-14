@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseGdsSearchResponse = parseGdsSearchResponse;
+const dateTime_1 = require("../../shared/utils/dateTime");
 function isJsonObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -16,7 +17,25 @@ function requiredString(value, field) {
     }
     return value;
 }
-function parseBus(value, index) {
+function resolveAmenities(rawAmenities, allAmenities) {
+    if (!Array.isArray(rawAmenities))
+        return [];
+    const resolved = [];
+    for (const item of rawAmenities) {
+        if (typeof item === 'number' && Number.isInteger(item)) {
+            // GDS Amenities indices map into AllAmenities (1-based or 0-based depending on provider; check 0-based first, fallback 1-based)
+            const label = allAmenities[item] ?? allAmenities[item - 1];
+            if (typeof label === 'string' && label.trim()) {
+                resolved.push(label.replace(/_/g, ' ').trim());
+            }
+        }
+        else if (typeof item === 'string' && item.trim()) {
+            resolved.push(item.replace(/_/g, ' ').trim());
+        }
+    }
+    return Array.from(new Set(resolved));
+}
+function parseBus(value, index, allAmenities) {
     const field = `data.Buses[${index}]`;
     if (!isJsonObject(value)) {
         throw new Error(`Invalid GDS Search response: ${field} must be an object`);
@@ -24,21 +43,22 @@ function parseBus(value, index) {
     const busType = isJsonObject(value.BusType) ? value.BusType : {};
     const busStatus = isJsonObject(value.BusStatus) ? value.BusStatus : {};
     const availability = requiredNumber(busStatus.Availability, `${field}.BusStatus.Availability`);
-    // 1. Base Fare: check BaseFares array or BaseFare number
+    // Fallback fare values from Search (authoritative fares will be enriched from Chart API in SearchService)
     const baseFares = Array.isArray(busStatus.BaseFares)
         ? busStatus.BaseFares
         : (Array.isArray(value.BaseFares) ? value.BaseFares : []);
-    const rawBaseFare = baseFares.length > 0 && typeof baseFares[0] === 'number'
-        ? baseFares[0]
+    const positiveBaseFares = baseFares.filter((f) => typeof f === 'number' && Number.isFinite(f) && f > 0);
+    const rawBaseFare = positiveBaseFares.length > 0
+        ? Math.min(...positiveBaseFares)
         : (typeof busStatus.BaseFare === 'number'
             ? busStatus.BaseFare
             : (typeof value.BaseFare === 'number' ? value.BaseFare : 0));
-    // 2. Total Fare: check TotalFares array, TotalFare number, or GrossFare
     const totalFaresArray = Array.isArray(busStatus.TotalFares)
         ? busStatus.TotalFares
         : (Array.isArray(value.TotalFares) ? value.TotalFares : []);
-    const rawTotalFare = totalFaresArray.length > 0 && typeof totalFaresArray[0] === 'number'
-        ? totalFaresArray[0]
+    const positiveTotalFares = totalFaresArray.filter((f) => typeof f === 'number' && Number.isFinite(f) && f > 0);
+    const rawTotalFare = positiveTotalFares.length > 0
+        ? Math.min(...positiveTotalFares)
         : (typeof busStatus.TotalFare === 'number'
             ? busStatus.TotalFare
             : (typeof value.TotalFare === 'number'
@@ -46,30 +66,16 @@ function parseBus(value, index) {
                 : (typeof busStatus.GrossFare === 'number'
                     ? busStatus.GrossFare
                     : (typeof value.GrossFare === 'number' ? value.GrossFare : undefined))));
-    // 3. Tax / GST: check TotalTax, ServiceTax, Tax, GST across busStatus and value
     const rawTax = typeof busStatus.TotalTax === 'number'
         ? busStatus.TotalTax
         : (typeof busStatus.ServiceTax === 'number'
             ? busStatus.ServiceTax
             : (typeof busStatus.Tax === 'number'
                 ? busStatus.Tax
-                : (typeof busStatus.GST === 'number'
-                    ? busStatus.GST
-                    : (typeof busStatus.Gst === 'number'
-                        ? busStatus.Gst
-                        : (typeof value.TotalTax === 'number'
-                            ? value.TotalTax
-                            : (typeof value.ServiceTax === 'number'
-                                ? value.ServiceTax
-                                : (typeof value.Tax === 'number'
-                                    ? value.Tax
-                                    : (typeof value.GST === 'number'
-                                        ? value.GST
-                                        : (typeof value.Gst === 'number' ? value.Gst : undefined)))))))));
+                : (typeof value.TotalTax === 'number' ? value.TotalTax : undefined)));
     let baseFare = rawBaseFare;
     let totalFare = rawTotalFare !== undefined ? rawTotalFare : (rawTax !== undefined ? baseFare + rawTax : baseFare);
     let serviceTax = rawTax !== undefined ? rawTax : (rawTotalFare !== undefined && rawTotalFare >= baseFare ? rawTotalFare - baseFare : 0);
-    // If totalFare is smaller than baseFare and both are positive, swap/adjust
     if (totalFare < baseFare && totalFare > 0) {
         const temp = totalFare;
         totalFare = baseFare;
@@ -77,6 +83,9 @@ function parseBus(value, index) {
         serviceTax = totalFare - baseFare;
     }
     const busLabel = requiredString(value.BusLabel, `${field}.BusLabel`);
+    const displayBusType = typeof value.DisplayBusType === 'string' && value.DisplayBusType.trim()
+        ? value.DisplayBusType.trim()
+        : busLabel;
     const seatsFromLabel = busLabel.match(/\((\d+)\)/);
     const cancellationPolicy = Array.isArray(value.Canc)
         ? value.Canc.map((item, policyIndex) => {
@@ -92,22 +101,43 @@ function parseBus(value, index) {
         : undefined;
     const pickups = Array.isArray(value.Pickups) ? value.Pickups : [];
     const dropoffs = Array.isArray(value.Dropoffs) ? value.Dropoffs : [];
+    const deptTime = requiredString(value.DeptTime, `${field}.DeptTime`);
+    const arrTime = requiredString(value.ArrTime, `${field}.ArrTime`);
+    const showTill = typeof value.showTill === 'string' && value.showTill.trim()
+        ? value.showTill.trim()
+        : (typeof value.ShowTill === 'string' && value.ShowTill.trim() ? value.ShowTill.trim() : undefined);
     return {
         RouteBusId: requiredNumber(value.RouteBusId, `${field}.RouteBusId`),
         CompanyId: requiredNumber(value.CompanyId, `${field}.CompanyId`),
         CompanyName: requiredString(value.CompanyName, `${field}.CompanyName`),
-        BusTypeName: busLabel,
-        DepartureTime: requiredString(value.DeptTime, `${field}.DeptTime`),
-        ArrivalTime: requiredString(value.ArrTime, `${field}.ArrTime`),
+        BusTypeName: displayBusType || busLabel,
+        DepartureTime: deptTime,
+        ArrivalTime: arrTime,
+        Duration: (0, dateTime_1.computeDurationLabel)(deptTime, arrTime, typeof value.Duration === 'string' ? value.Duration : undefined),
         TripId: requiredString(value.TripId, `${field}.TripId`),
         ChartCode: requiredString(value.ChartCode, `${field}.ChartCode`),
         TotalSeats: seatsFromLabel ? Number(seatsFromLabel[1]) : availability,
         AvailableSeats: availability,
         BaseFare: baseFare,
-        TotalFare: baseFare + serviceTax,
-        ServiceTax: serviceTax,
+        TotalFare: Math.round((baseFare + serviceTax) * 100) / 100,
+        ServiceTax: Math.round(serviceTax * 100) / 100,
+        FareSource: 'SEARCH',
         IsAC: busType.IsAC === 'AC',
         IsSleeper: typeof busType.Seating === 'string' && busType.Seating.includes('SLEEPER'),
+        Amenities: resolveAmenities(value.Amenities, allAmenities),
+        BookingValidTill: showTill,
+        IsBookingOpen: showTill ? !(0, dateTime_1.isShowTillExpired)(showTill) : true,
+        SuretyScore: typeof value.SuretyScore === 'number' ? value.SuretyScore : undefined,
+        IsGPS: typeof value.IsGPS === 'boolean' ? value.IsGPS : undefined,
+        IsPremium: typeof value.IsPremium === 'boolean' ? value.IsPremium : undefined,
+        IsFlexi: typeof value.IsFlexi === 'boolean' ? value.IsFlexi : undefined,
+        MTicket: typeof value.MTicket === 'boolean' ? value.MTicket : undefined,
+        NonRefundable: typeof value.NonRefundable === 'boolean' ? value.NonRefundable : undefined,
+        HasDiscount: typeof value.HasDiscount === 'boolean' ? value.HasDiscount : undefined,
+        DiscountPct: typeof value.DiscountPct === 'number' ? value.DiscountPct : undefined,
+        DiscountAmt: typeof value.DiscountAmt === 'number' ? value.DiscountAmt : undefined,
+        PreponeTill: typeof value.PreponeTill === 'string' ? value.PreponeTill : undefined,
+        PostponeTill: typeof value.PostponeTill === 'string' ? value.PostponeTill : undefined,
         BoardingPoints: pickups.map((pickup, pickupIndex) => {
             if (!isJsonObject(pickup)) {
                 throw new Error(`Invalid GDS Search response: ${field}.Pickups[${pickupIndex}] must be an object`);
@@ -144,6 +174,9 @@ function parseGdsSearchResponse(response) {
     if (!isJsonObject(response.data) || !Array.isArray(response.data.Buses)) {
         throw new Error('Invalid GDS Search response: expected data.Buses to be an array');
     }
-    return response.data.Buses.map(parseBus);
+    const allAmenities = Array.isArray(response.data.AllAmenities)
+        ? response.data.AllAmenities.filter((a) => typeof a === 'string')
+        : [];
+    return response.data.Buses.map((bus, idx) => parseBus(bus, idx, allAmenities));
 }
 //# sourceMappingURL=gdsSearchResponse.js.map

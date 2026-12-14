@@ -181,5 +181,71 @@ export declare class CancellationsService {
         walletCredited: boolean;
     }>;
     settle(id: string): Promise<void>;
+    bulkCheckCancellability(items: Array<{
+        bookingId: string;
+        seatNos?: string[];
+    }>, userId: string): Promise<{
+        totalRequested: number;
+        eligibleCount: number;
+        totalRefundAmount: number;
+        totalCancellationCharge: number;
+        items: ({
+            bookingId: string;
+            bookingNumber: string;
+            seatNos: string;
+            eligible: boolean;
+            refundAmount: number;
+            cancellationCharge: number;
+            chargePct: number;
+            totalFare: number;
+            message: string | null;
+            error?: undefined;
+        } | {
+            bookingId: string;
+            eligible: boolean;
+            refundAmount: number;
+            cancellationCharge: number;
+            error: any;
+            bookingNumber?: undefined;
+            seatNos?: undefined;
+            chargePct?: undefined;
+            totalFare?: undefined;
+            message?: undefined;
+        })[];
+    }>;
+    bulkCancelSeats(items: Array<{
+        bookingId: string;
+        seatNos?: string[];
+    }>, reason: string | undefined, userId: string, refundToWallet?: boolean): Promise<{
+        summary: {
+            requested: number;
+            succeeded: number;
+            failed: number;
+            pending: number;
+            totalRefundAmount: number;
+            walletCreditedCount: number;
+        };
+        results: ({
+            bookingId: string;
+            success: boolean;
+            status: import(".prisma/client").$Enums.CancellationStatus;
+            seatNos: string[];
+            refundAmount: number;
+            chargeAmt: number;
+            walletCredited: boolean;
+            cancellationId: string;
+            error?: undefined;
+        } | {
+            bookingId: string;
+            success: boolean;
+            status: string;
+            refundAmount: number;
+            chargeAmt: number;
+            walletCredited: boolean;
+            error: any;
+            seatNos?: undefined;
+            cancellationId?: undefined;
+        })[];
+    }>;
 }
 //# sourceMappingURL=cancellations.service.d.ts.map

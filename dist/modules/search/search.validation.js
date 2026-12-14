@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.searchSingleBusSchema = exports.searchBusesSchema = void 0;
 const zod_1 = require("zod");
+const dateTime_1 = require("../../shared/utils/dateTime");
 exports.searchBusesSchema = zod_1.z.object({
     fromCityId: zod_1.z.coerce.number().int().positive('fromCityId is required'),
     toCityId: zod_1.z.coerce.number().int().positive('toCityId is required'),
@@ -9,8 +10,7 @@ exports.searchBusesSchema = zod_1.z.object({
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format')
         .refine((dateStr) => {
-        const today = new Date().toISOString().slice(0, 10);
-        return dateStr >= today;
+        return dateStr >= (0, dateTime_1.getTodayIst)();
     }, 'journeyDate cannot be in the past'),
     isAC: zod_1.z
         .enum(['true', 'false'])

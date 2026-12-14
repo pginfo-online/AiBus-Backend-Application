@@ -7,13 +7,17 @@ exports.SearchService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
 const gdsAdapter_1 = require("../../providers/gds/gdsAdapter");
 const cities_service_1 = require("../cities/cities.service");
+const seats_service_1 = require("../seats/seats.service");
 const redis_1 = require("../../infrastructure/redis");
 const constants_1 = require("../../shared/constants");
 const logger_1 = require("../../infrastructure/logger");
+const gdsChartResponse_1 = require("../../providers/gds/gdsChartResponse");
+const dateTime_1 = require("../../shared/utils/dateTime");
 class SearchService {
     static instance;
     gdsAdapter;
     searchLogger = logger_1.logger.child({ module: 'search-service' });
+    inflightSearches = new Map();
     constructor() {
         this.gdsAdapter = gdsAdapter_1.GdsAdapter.getInstance();
     }
@@ -80,11 +84,60 @@ class SearchService {
         }
         return { fromCityName, toCityName };
     }
+    /**
+     * Enriches bus search results with authoritative BaseFare, ServiceTax (total_fare - base_fare),
+     * and TotalFare from the 3rd-party Chart API (/ota/Chart -> SeatsStatus.Fares).
+     */
+    async enrichBusesFromChart(buses, fromCityId, toCityId, journeyDate) {
+        if (!buses.length)
+            return buses;
+        const seatsService = seats_service_1.SeatsService.getInstance();
+        const enriched = [...buses];
+        const batchSize = 5;
+        for (let i = 0; i < buses.length; i += batchSize) {
+            const batch = buses.slice(i, i + batchSize);
+            const settled = await Promise.allSettled(batch.map((bus) => seatsService.getSeatChart(bus.RouteBusId, {
+                fromCityId,
+                toCityId,
+                journeyDate,
+            })));
+            settled.forEach((result, offset) => {
+                const idx = i + offset;
+                const bus = buses[idx];
+                if (result.status !== 'fulfilled' || !result.value)
+                    return;
+                const chart = result.value;
+                const chartFare = (0, gdsChartResponse_1.computeStartingFareFromChartLayout)(chart.Layout || []);
+                enriched[idx] = {
+                    ...bus,
+                    ...(chartFare
+                        ? {
+                            BaseFare: chartFare.baseFare,
+                            ServiceTax: chartFare.serviceTax,
+                            TotalFare: chartFare.totalFare,
+                            FareSource: 'CHART',
+                        }
+                        : {}),
+                    UniqFares: chart.UniqFares ?? bus.UniqFares,
+                    MaxAllowedSeats: chart.MaxAllowedSeats ?? 6,
+                    AvailableSeats: Number.isFinite(chart.AvailableSeats) ? chart.AvailableSeats : bus.AvailableSeats,
+                    TotalSeats: Number.isFinite(chart.TotalSeats) && chart.TotalSeats > 0 ? chart.TotalSeats : bus.TotalSeats,
+                    SuretyScore: chart.SuretyScore ?? bus.SuretyScore,
+                    NonRefundable: chart.NonRefundable ?? bus.NonRefundable,
+                    BoardingPoints: chart.BoardingPoints?.length ? chart.BoardingPoints : bus.BoardingPoints,
+                    DroppingPoints: chart.DroppingPoints?.length ? chart.DroppingPoints : bus.DroppingPoints,
+                    CancellationPolicy: chart.CancellationPolicy?.length ? chart.CancellationPolicy : bus.CancellationPolicy,
+                };
+            });
+        }
+        return enriched;
+    }
     async searchBuses(query) {
-        const rawCacheKey = `${query.fromCityId}:${query.toCityId}:${query.journeyDate}`;
+        const rawCacheKey = `v3:${query.fromCityId}:${query.toCityId}:${query.journeyDate}`;
         const hash = crypto_1.default.createHash('md5').update(rawCacheKey).digest('hex');
         const cacheKey = `${constants_1.RedisPrefix.CACHE_SEARCH}gds:${hash}`;
         let buses = [];
+        let cacheHit = false;
         // 1. Try cache
         try {
             const redis = (0, redis_1.getRedisClient)();
@@ -93,6 +146,7 @@ class SearchService {
                 const parsed = JSON.parse(cached);
                 if (Array.isArray(parsed)) {
                     buses = parsed;
+                    cacheHit = true;
                 }
                 else {
                     this.searchLogger.warn({ cacheKey }, 'Invalid bus search cache value; refreshing from provider');
@@ -102,21 +156,31 @@ class SearchService {
         catch (err) {
             this.searchLogger.warn({ err }, 'Redis error reading bus search cache');
         }
-        // 2. Fetch from upstream GDS provider if cache miss
-        if (buses.length === 0) {
-            buses = await this.gdsAdapter.searchBuses({
-                fromCityId: query.fromCityId,
-                toCityId: query.toCityId,
-                journeyDate: query.journeyDate,
-            });
-            // Cache for 5 minutes (TTL 300 seconds)
-            try {
-                const redis = (0, redis_1.getRedisClient)();
-                await redis.set(cacheKey, JSON.stringify(buses), 'EX', 300);
+        // 2. Fetch from upstream GDS provider if cache miss (with request coalescing)
+        if (!cacheHit) {
+            let inflight = this.inflightSearches.get(cacheKey);
+            if (!inflight) {
+                inflight = (async () => {
+                    const rawBuses = await this.gdsAdapter.searchBuses({
+                        fromCityId: query.fromCityId,
+                        toCityId: query.toCityId,
+                        journeyDate: query.journeyDate,
+                    });
+                    const chartEnriched = await this.enrichBusesFromChart(rawBuses, query.fromCityId, query.toCityId, query.journeyDate);
+                    try {
+                        const redis = (0, redis_1.getRedisClient)();
+                        await redis.set(cacheKey, JSON.stringify(chartEnriched), 'EX', 120);
+                    }
+                    catch (cacheErr) {
+                        this.searchLogger.warn({ cacheErr }, 'Failed to cache bus search in Redis');
+                    }
+                    return chartEnriched;
+                })().finally(() => {
+                    this.inflightSearches.delete(cacheKey);
+                });
+                this.inflightSearches.set(cacheKey, inflight);
             }
-            catch (cacheErr) {
-                this.searchLogger.warn({ cacheErr }, 'Failed to cache bus search in Redis');
-            }
+            buses = await inflight;
         }
         // 3. Apply filters
         let filtered = [...buses];
@@ -155,14 +219,18 @@ class SearchService {
         }
         const { fromCityName, toCityName } = await this.resolveCityNames(query.fromCityId, query.toCityId);
         const enrichedResults = filtered.map((b) => {
-            const baseFare = Number(b.BaseFare || b.TotalFare || 0);
-            const totalFare = Number(b.TotalFare || b.BaseFare || 0);
-            const serviceTax = Number(b.ServiceTax ?? Math.max(0, totalFare - baseFare));
+            const baseFare = Number(b.BaseFare ?? b.TotalFare ?? 0);
+            const totalFare = Number(b.TotalFare ?? b.BaseFare ?? 0);
+            const serviceTax = Math.round(Math.max(0, b.ServiceTax ?? totalFare - baseFare) * 100) / 100;
+            const bookingValidTill = b.BookingValidTill;
             return {
                 ...b,
                 BaseFare: baseFare,
                 TotalFare: totalFare,
                 ServiceTax: serviceTax,
+                Duration: (0, dateTime_1.computeDurationLabel)(b.DepartureTime, b.ArrivalTime, b.Duration),
+                BookingValidTill: bookingValidTill,
+                IsBookingOpen: bookingValidTill ? !(0, dateTime_1.isShowTillExpired)(bookingValidTill) : true,
                 price: totalFare,
                 fare: totalFare,
                 FromCityId: query.fromCityId,
@@ -187,7 +255,7 @@ class SearchService {
         };
     }
     async searchSingleBus(query) {
-        const rawCacheKey = `single:${query.busId}:${query.fromCityId}:${query.toCityId}:${query.journeyDate}`;
+        const rawCacheKey = `v3:single:${query.busId}:${query.fromCityId}:${query.toCityId}:${query.journeyDate}`;
         const hash = crypto_1.default.createHash('md5').update(rawCacheKey).digest('hex');
         const cacheKey = `${constants_1.RedisPrefix.CACHE_SEARCH}gds:${hash}`;
         let buses = [];
@@ -208,16 +276,17 @@ class SearchService {
         // 2. Fetch from upstream GDS provider if cache miss
         if (buses.length === 0) {
             try {
-                buses = await this.gdsAdapter.searchBus({
+                const rawBuses = await this.gdsAdapter.searchBus({
                     busId: query.busId,
                     fromCityId: query.fromCityId,
                     toCityId: query.toCityId,
                     journeyDate: query.journeyDate,
                 });
+                buses = await this.enrichBusesFromChart(rawBuses, query.fromCityId, query.toCityId, query.journeyDate);
                 if (Array.isArray(buses) && buses.length > 0) {
                     try {
                         const redis = (0, redis_1.getRedisClient)();
-                        await redis.set(cacheKey, JSON.stringify(buses), 'EX', 300);
+                        await redis.set(cacheKey, JSON.stringify(buses), 'EX', 120);
                     }
                     catch (cacheErr) {
                         this.searchLogger.warn({ cacheErr }, 'Failed to cache single bus search in Redis');
@@ -226,7 +295,6 @@ class SearchService {
             }
             catch (err) {
                 this.searchLogger.warn({ err: err.message, query }, 'GDS SearchBus failed, trying full search fallback');
-                // Fallback: search all buses for the route and filter by busId
                 const fullSearch = await this.searchBuses({
                     fromCityId: query.fromCityId,
                     toCityId: query.toCityId,
@@ -240,14 +308,18 @@ class SearchService {
         }
         const { fromCityName, toCityName } = await this.resolveCityNames(query.fromCityId, query.toCityId);
         const enrichedBuses = buses.map((b) => {
-            const baseFare = Number(b.BaseFare || b.TotalFare || 0);
-            const totalFare = Number(b.TotalFare || b.BaseFare || 0);
-            const serviceTax = Number(b.ServiceTax ?? Math.max(0, totalFare - baseFare));
+            const baseFare = Number(b.BaseFare ?? b.TotalFare ?? 0);
+            const totalFare = Number(b.TotalFare ?? b.BaseFare ?? 0);
+            const serviceTax = Math.round(Math.max(0, b.ServiceTax ?? totalFare - baseFare) * 100) / 100;
+            const bookingValidTill = b.BookingValidTill;
             return {
                 ...b,
                 BaseFare: baseFare,
                 TotalFare: totalFare,
                 ServiceTax: serviceTax,
+                Duration: (0, dateTime_1.computeDurationLabel)(b.DepartureTime, b.ArrivalTime, b.Duration),
+                BookingValidTill: bookingValidTill,
+                IsBookingOpen: bookingValidTill ? !(0, dateTime_1.isShowTillExpired)(bookingValidTill) : true,
                 price: totalFare,
                 fare: totalFare,
                 FromCityId: query.fromCityId,

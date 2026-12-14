@@ -45,6 +45,8 @@ declare const envSchema: z.ZodObject<{
     CLOUDINARY_CLOUD_NAME: z.ZodOptional<z.ZodString>;
     CLOUDINARY_API_KEY: z.ZodOptional<z.ZodString>;
     CLOUDINARY_API_SECRET: z.ZodOptional<z.ZodString>;
+    RESEND_API_KEY: z.ZodOptional<z.ZodString>;
+    RESEND_FROM_EMAIL: z.ZodDefault<z.ZodString>;
     SMS_GATEWAY_URL: z.ZodDefault<z.ZodString>;
     SMS_GATEWAY_MOBILE: z.ZodDefault<z.ZodString>;
     SMS_GATEWAY_PASSWORD: z.ZodDefault<z.ZodString>;
@@ -95,6 +97,7 @@ export declare const env: {
     GDS_REQUEST_TIMEOUT_MS: number;
     GDS_CONNECT_TIMEOUT_MS: number;
     PAYMENT_HOLD_CUTOFF_SECONDS: number;
+    RESEND_FROM_EMAIL: string;
     SMS_GATEWAY_URL: string;
     SMS_GATEWAY_MOBILE: string;
     SMS_GATEWAY_PASSWORD: string;
@@ -123,6 +126,7 @@ export declare const env: {
     CLOUDINARY_CLOUD_NAME?: string | undefined;
     CLOUDINARY_API_KEY?: string | undefined;
     CLOUDINARY_API_SECRET?: string | undefined;
+    RESEND_API_KEY?: string | undefined;
 };
 export declare const isProduction: boolean;
 export declare const isDevelopment: boolean;

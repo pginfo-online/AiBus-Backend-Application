@@ -532,15 +532,19 @@ export function startNotificationWorkers() {
   const emailWorker = createWorker(
     QueueName.NOTIFICATION_EMAIL,
     async (job) => {
-      const { recipient, bookingNumber } = job.data as {
+      const { bookingId, recipient, bookingNumber } = job.data as {
+        bookingId?: string;
         recipient: string;
         bookingNumber: string;
       };
       workerLogger.info(
-        { recipient, bookingNumber },
-        "Sending booking confirmation email",
+        { bookingId, recipient, bookingNumber },
+        "Sending booking confirmation email via Resend",
       );
-      // TODO: Integrate with email service (SendGrid, Postmark, etc.)
+      if (bookingId) {
+        const { ResendEmailService } = await import("../infrastructure/email/resendEmailService");
+        await ResendEmailService.getInstance().sendBookingConfirmationEmail(bookingId, recipient);
+      }
     },
   );
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getTodayIst } from '../../shared/utils/dateTime';
 
 export const searchBusesSchema = z.object({
   fromCityId: z.coerce.number().int().positive('fromCityId is required'),
@@ -7,8 +8,7 @@ export const searchBusesSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format')
     .refine((dateStr) => {
-      const today = new Date().toISOString().slice(0, 10);
-      return dateStr >= today;
+      return dateStr >= getTodayIst();
     }, 'journeyDate cannot be in the past'),
   isAC: z
     .enum(['true', 'false'])

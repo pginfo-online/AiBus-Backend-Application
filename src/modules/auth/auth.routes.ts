@@ -1,23 +1,22 @@
 import { Router } from 'express';
 import { AuthController } from './auth.controller';
-import { validate, authRateLimiter } from '../../app/middleware';
+import { validate, authRateLimiter, apiRateLimiter } from '../../app/middleware';
 import { registerSchema, loginSchema, refreshTokenSchema, sendOtpSchema, verifyOtpSchema } from './auth.validation';
 
 const authRouter = Router();
 const controller = new AuthController();
 
-// Stricter rate limits apply to sensitive authentication paths
-authRouter.use(authRateLimiter);
+// Fast onboarding endpoints (Mobile OTP based) — protected by strict auth rate limiter
+authRouter.post('/otp/send', authRateLimiter, validate({ body: sendOtpSchema }), controller.sendOtp);
+authRouter.post('/otp/verify', authRateLimiter, validate({ body: verifyOtpSchema }), controller.verifyOtp);
 
-// Fast onboarding endpoints (Mobile OTP based)
-authRouter.post('/otp/send', validate({ body: sendOtpSchema }), controller.sendOtp);
-authRouter.post('/otp/verify', validate({ body: verifyOtpSchema }), controller.verifyOtp);
+// Traditional email/password endpoints — protected by strict auth rate limiter
+authRouter.post('/register', authRateLimiter, validate({ body: registerSchema }), controller.register);
+authRouter.post('/login', authRateLimiter, validate({ body: loginSchema }), controller.login);
 
-// Traditional email/password endpoints (preserved for backwards-compatibility)
-authRouter.post('/register', validate({ body: registerSchema }), controller.register);
-authRouter.post('/login', validate({ body: loginSchema }), controller.login);
-authRouter.post('/refresh', controller.refreshToken);
-authRouter.post('/logout', controller.logout);
+// Session lifecycle endpoints — use general API rate limiter so active sessions are never throttled on refresh/logout
+authRouter.post('/refresh', apiRateLimiter, controller.refreshToken);
+authRouter.post('/logout', apiRateLimiter, controller.logout);
 
 export { authRouter };
 export default authRouter;

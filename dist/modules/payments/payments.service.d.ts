@@ -289,6 +289,19 @@ export declare class PaymentsService {
                 row: number;
                 column: number;
             }[];
+            ticket: {
+                id: string;
+                status: import(".prisma/client").$Enums.TicketStatus;
+                createdAt: Date;
+                updatedAt: Date;
+                bookingId: string;
+                storageKey: string | null;
+                ticketNumber: string;
+                pnrNumber: string;
+                pdfUrl: string | null;
+                bookingSnapshot: import("@prisma/client/runtime/library").JsonValue;
+                generatedAt: Date;
+            } | null;
             passengers: {
                 name: string;
                 id: string;

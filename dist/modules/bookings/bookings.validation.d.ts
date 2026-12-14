@@ -92,6 +92,14 @@ export declare const cancelBookingSchema: z.ZodObject<{
     reason: z.ZodOptional<z.ZodString>;
     refundToWallet: z.ZodOptional<z.ZodBoolean>;
 }, z.core.$strip>;
+export declare const bulkCancelSchema: z.ZodObject<{
+    items: z.ZodArray<z.ZodObject<{
+        bookingId: z.ZodString;
+        seatNos: z.ZodOptional<z.ZodUnion<readonly [z.ZodArray<z.ZodString>, z.ZodPipe<z.ZodString, z.ZodTransform<string[], string>>]>>;
+    }, z.core.$strip>>;
+    reason: z.ZodOptional<z.ZodString>;
+    refundToWallet: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;
+}, z.core.$strip>;
 export declare const bookingStatusSchema: z.ZodObject<{
     holdId: z.ZodOptional<z.ZodCoercedString<unknown>>;
     HoldId: z.ZodOptional<z.ZodCoercedString<unknown>>;

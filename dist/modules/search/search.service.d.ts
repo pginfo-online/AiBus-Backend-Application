@@ -4,9 +4,15 @@ export declare class SearchService {
     private static instance;
     private gdsAdapter;
     private searchLogger;
+    private inflightSearches;
     private constructor();
     static getInstance(): SearchService;
     private resolveCityNames;
+    /**
+     * Enriches bus search results with authoritative BaseFare, ServiceTax (total_fare - base_fare),
+     * and TotalFare from the 3rd-party Chart API (/ota/Chart -> SeatsStatus.Fares).
+     */
+    private enrichBusesFromChart;
     searchBuses(query: SearchBusesQuery): Promise<{
         results: GdsBusSearchResult[];
         total: number;

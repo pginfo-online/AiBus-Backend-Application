@@ -47,6 +47,25 @@ export const cancelBookingSchema = z.object({
   refundToWallet: z.boolean().optional(),
 });
 
+export const bulkCancelSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        bookingId: z.string().trim().min(1),
+        seatNos: z
+          .union([
+            z.array(z.string().trim().min(1).max(20)).min(1).max(6),
+            z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
+          ])
+          .optional(),
+      })
+    )
+    .min(1, 'Select at least one booking to cancel')
+    .max(20, 'Maximum 20 bookings can be cancelled in one bulk request'),
+  reason: z.string().trim().max(500).optional(),
+  refundToWallet: z.boolean().optional().default(false),
+});
+
 export const bookingStatusSchema = z.object({
   holdId: z.coerce.string().min(1).optional(),
   HoldId: z.coerce.string().min(1).optional(),

@@ -344,7 +344,7 @@ class CancellationsService {
                 const source = funding === "WALLET" || pending.refundToWallet
                     ? "WALLET"
                     : "ORIGINAL_PAYMENT_METHOD";
-                const paymentId = funding === "WALLET" && payment.gateway !== "WALLET"
+                const paymentId = source === "WALLET" && payment.gateway !== "WALLET"
                     ? null
                     : payment.id;
                 if (value <= 0)
@@ -403,6 +403,103 @@ class CancellationsService {
                     attempts: 8,
                     backoff: { type: "exponential", delay: 30000 },
                 });
+    }
+    async bulkCheckCancellability(items, userId) {
+        const results = [];
+        let totalRefundAmount = 0;
+        let totalChargeAmount = 0;
+        let eligibleCount = 0;
+        for (const item of items) {
+            try {
+                const quote = await this.checkCancellability(item.bookingId, item.seatNos, userId);
+                const refundAmount = Number(quote.RefundAmount || 0);
+                const chargeAmt = Number(quote.CancellationCharge || quote.ChargeAmt || 0);
+                if (quote.IsCancellable) {
+                    eligibleCount += 1;
+                    totalRefundAmount += refundAmount;
+                    totalChargeAmount += chargeAmt;
+                }
+                results.push({
+                    bookingId: quote.bookingId,
+                    bookingNumber: quote.bookingNumber,
+                    seatNos: quote.seatNos,
+                    eligible: Boolean(quote.IsCancellable),
+                    refundAmount,
+                    cancellationCharge: chargeAmt,
+                    chargePct: Number(quote.ChargePct || 0),
+                    totalFare: Number(quote.TotalFare || 0),
+                    message: quote.Message || null,
+                });
+            }
+            catch (err) {
+                results.push({
+                    bookingId: item.bookingId,
+                    eligible: false,
+                    refundAmount: 0,
+                    cancellationCharge: 0,
+                    error: err?.message || "Not eligible for cancellation",
+                });
+            }
+        }
+        return {
+            totalRequested: items.length,
+            eligibleCount,
+            totalRefundAmount: Math.round(totalRefundAmount * 100) / 100,
+            totalCancellationCharge: Math.round(totalChargeAmount * 100) / 100,
+            items: results,
+        };
+    }
+    async bulkCancelSeats(items, reason, userId, refundToWallet = false) {
+        const results = [];
+        let succeeded = 0;
+        let failed = 0;
+        let totalRefundAmount = 0;
+        let walletCreditedCount = 0;
+        for (const item of items) {
+            try {
+                const res = await this.cancelSeats(item.bookingId, item.seatNos || [], reason || "Bulk cancellation requested by customer", userId, refundToWallet);
+                const refundAmt = Number(res.cancellation.refundAmount || 0);
+                if (res.cancellation.status === "COMPLETED") {
+                    succeeded += 1;
+                    totalRefundAmount += refundAmt;
+                    if (res.walletCredited)
+                        walletCreditedCount += 1;
+                }
+                results.push({
+                    bookingId: item.bookingId,
+                    success: true,
+                    status: res.cancellation.status,
+                    seatNos: res.cancellation.seatNos,
+                    refundAmount: refundAmt,
+                    chargeAmt: Number(res.cancellation.chargeAmt || 0),
+                    walletCredited: res.walletCredited,
+                    cancellationId: res.cancellation.id,
+                });
+            }
+            catch (err) {
+                failed += 1;
+                results.push({
+                    bookingId: item.bookingId,
+                    success: false,
+                    status: "FAILED",
+                    refundAmount: 0,
+                    chargeAmt: 0,
+                    walletCredited: false,
+                    error: err?.message || "Cancellation failed",
+                });
+            }
+        }
+        return {
+            summary: {
+                requested: items.length,
+                succeeded,
+                failed,
+                pending: items.length - succeeded - failed,
+                totalRefundAmount: Math.round(totalRefundAmount * 100) / 100,
+                walletCreditedCount,
+            },
+            results,
+        };
     }
 }
 exports.CancellationsService = CancellationsService;

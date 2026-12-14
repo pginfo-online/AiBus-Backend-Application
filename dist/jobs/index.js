@@ -471,9 +471,12 @@ async function processRefund(data) {
  */
 function startNotificationWorkers() {
     const emailWorker = (0, queues_1.createWorker)(constants_1.QueueName.NOTIFICATION_EMAIL, async (job) => {
-        const { recipient, bookingNumber } = job.data;
-        workerLogger.info({ recipient, bookingNumber }, "Sending booking confirmation email");
-        // TODO: Integrate with email service (SendGrid, Postmark, etc.)
+        const { bookingId, recipient, bookingNumber } = job.data;
+        workerLogger.info({ bookingId, recipient, bookingNumber }, "Sending booking confirmation email via Resend");
+        if (bookingId) {
+            const { ResendEmailService } = await Promise.resolve().then(() => __importStar(require("../infrastructure/email/resendEmailService")));
+            await ResendEmailService.getInstance().sendBookingConfirmationEmail(bookingId, recipient);
+        }
     });
     const smsWorker = (0, queues_1.createWorker)(constants_1.QueueName.NOTIFICATION_SMS, async (job) => {
         const { recipient, bookingNumber } = job.data;

@@ -38,6 +38,26 @@ class UsersController {
             next(error);
         }
     };
+    createWalletTopupIntent = async (req, res, next) => {
+        try {
+            const userId = req.user.sub;
+            const intent = await this.usersService.createWalletTopupIntent(userId, req.body);
+            response_1.ApiResponse.created(res, intent, 'Wallet top-up intent created');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    verifyWalletTopup = async (req, res, next) => {
+        try {
+            const userId = req.user.sub;
+            const wallet = await this.usersService.verifyWalletTopup(userId, req.body);
+            response_1.ApiResponse.success(res, wallet, 'Wallet credited successfully');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
 }
 exports.UsersController = UsersController;
 //# sourceMappingURL=users.controller.js.map

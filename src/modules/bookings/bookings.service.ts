@@ -330,8 +330,8 @@ export class BookingsService {
     const booking = await this.createBooking(input, userId, explicitAgentId);
 
     if (Number(booking.totalFare) === Number(booking.walletAmount)) {
-      await addJob(QueueName.BOOKING_RECONCILIATION, 'complete-paid-booking', { bookingId: booking.id, providerHoldId: booking.providerHoldId });
-      return { booking, paymentIntent: null };
+      const confirmed = await this.confirmBooking(booking.id);
+      return { booking: confirmed, paymentIntent: null, confirmed: true };
     }
     // 2. Generate payment intent via PaymentsService
     const { PaymentsService } = await import('../payments/payments.service');
@@ -360,7 +360,7 @@ export class BookingsService {
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { seats: true, passengers: true },
+      include: { seats: true, passengers: true, ticket: true },
     });
 
     if (!booking) {
@@ -384,7 +384,7 @@ export class BookingsService {
       },
     });
 
-    if (!claim.count) return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true } });
+    if (!claim.count) return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true, ticket: true } });
 
     try {
       // Call GDS BookSeats
@@ -435,21 +435,48 @@ export class BookingsService {
         return { ...updated, ticket: createdTicket };
       });
 
-      await addJob(QueueName.TICKET_GENERATION, 'enrich-ticket', { bookingId: confirmedBooking.id }, { jobId: `ticket-${confirmedBooking.id}` });
-      // Queue confirmation notifications
+      const ticketJob = await addJob(
+        QueueName.TICKET_GENERATION,
+        'enrich-ticket',
+        { bookingId: confirmedBooking.id },
+        { jobId: `ticket-${confirmedBooking.id}` }
+      ).catch(() => null);
+      if (!ticketJob) {
+        void (async () => {
+          try {
+            const { TicketsService } = await import('../tickets/tickets.service');
+            await TicketsService.getInstance().refreshProviderDetails(confirmedBooking.id);
+          } catch (enrichErr) {
+            this.bookingLogger.warn({ enrichErr, bookingId: confirmedBooking.id }, 'In-process ticket enrichment failed');
+          }
+        })();
+      }
+      // Queue confirmation notifications (with direct Resend fallback when Redis/BullMQ is unavailable)
       try {
-        await addJob(QueueName.NOTIFICATION_EMAIL, 'booking-confirmation-email', {
+        const emailJob = await addJob(QueueName.NOTIFICATION_EMAIL, 'booking-confirmation-email', {
           bookingId: confirmedBooking.id,
           recipient: confirmedBooking.contactEmail,
           bookingNumber: confirmedBooking.bookingNumber,
         });
+        if (!emailJob) {
+          const { ResendEmailService } = await import('../../infrastructure/email/resendEmailService');
+          void ResendEmailService.getInstance()
+            .sendBookingConfirmationEmail(confirmedBooking.id, confirmedBooking.contactEmail)
+            .catch((emailErr) =>
+              this.bookingLogger.warn({ emailErr, bookingId: confirmedBooking.id }, 'In-process confirmation email failed')
+            );
+        }
         await addJob(QueueName.NOTIFICATION_SMS, 'booking-confirmation-sms', {
           bookingId: confirmedBooking.id,
           recipient: confirmedBooking.contactPhone,
           bookingNumber: confirmedBooking.bookingNumber,
         });
       } catch (queueErr) {
-        this.bookingLogger.warn({ queueErr }, 'Failed to queue booking notifications');
+        this.bookingLogger.warn({ queueErr }, 'Failed to queue booking notifications; attempting direct email');
+        const { ResendEmailService } = await import('../../infrastructure/email/resendEmailService');
+        void ResendEmailService.getInstance()
+          .sendBookingConfirmationEmail(confirmedBooking.id, confirmedBooking.contactEmail)
+          .catch(() => {});
       }
 
       this.bookingLogger.info(
@@ -527,7 +554,13 @@ export class BookingsService {
     const limit = options?.limit ?? 100;
     const rows = await prisma.booking.findMany({
       where: { userId, ...filters },
-      include: { seats: true, passengers: true, ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } } },
+      include: {
+        seats: true,
+        passengers: true,
+        ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
+        cancellations: { select: { id: true, status: true, seatNos: true, refundAmount: true, chargeAmt: true, createdAt: true } },
+        refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + (options ? 1 : 0),
       ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
     });

@@ -64,5 +64,18 @@ export const profileSchema = z
   })
   .strict()
   .partial();
+export const walletTopupIntentSchema = z.object({
+  amount: z.coerce.number().min(10, "Minimum top-up amount is ₹10").max(50000, "Maximum top-up amount is ₹50,000"),
+});
+
+export const walletTopupVerifySchema = z.object({
+  merchantTxnId: z.string().min(1),
+  gatewayOrderId: z.string().min(1),
+  gatewayPaymentId: z.string().min(1),
+  gatewaySignature: z.string().min(1),
+});
+
 export type PassengerInput = z.infer<typeof passengerSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;
+export type WalletTopupIntentInput = z.infer<typeof walletTopupIntentSchema>;
+export type WalletTopupVerifyInput = z.infer<typeof walletTopupVerifySchema>;

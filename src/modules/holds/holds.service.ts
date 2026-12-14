@@ -10,6 +10,9 @@ import { SeatUnavailableError, ProviderError, NotFoundError } from '../../shared
 import { logger } from '../../infrastructure/logger';
 import { HoldSeatsInput } from './holds.validation';
 import { HoldStatus } from '@prisma/client';
+import { SearchService } from '../search/search.service';
+import { ValidationError } from '../../shared/errors';
+import { isShowTillExpired } from '../../shared/utils/dateTime';
 
 export class HoldsService {
   private static instance: HoldsService;
@@ -122,6 +125,29 @@ export class HoldsService {
       const chart = await this.gdsAdapter.getSeatChart(input.busId, {
         fromCityId: input.fromCityId, toCityId: input.toCityId, journeyDate: input.journeyDate,
       });
+      const maxAllowedSeats = Math.min(6, Number(chart.MaxAllowedSeats || 6));
+      if (input.passengers.length > maxAllowedSeats) {
+        throw new ValidationError(`Maximum ${maxAllowedSeats} seats can be booked per transaction`);
+      }
+
+      // Enrich schedule, amenities, and Booking Valid Till (showTill) from SearchBus
+      let busMeta: any = null;
+      try {
+        const sb = await SearchService.getInstance().searchSingleBus({
+          fromCityId: input.fromCityId,
+          toCityId: input.toCityId,
+          journeyDate: input.journeyDate,
+          busId: input.busId,
+        });
+        busMeta = sb?.results?.find((b) => b.RouteBusId === input.busId) || sb?.results?.[0] || null;
+      } catch {
+        // Non-fatal; chart metadata still allows hold
+      }
+
+      if (busMeta?.BookingValidTill && isShowTillExpired(busMeta.BookingValidTill)) {
+        throw new ValidationError('Booking window for this service has closed (Booking Valid Till expired)');
+      }
+
       let pickup = chart.BoardingPoints.find((point) => String(point.PickupCode) === input.pickupId);
       if (!pickup && chart.BoardingPoints.length > 0) {
         pickup = chart.BoardingPoints[0];
@@ -133,8 +159,14 @@ export class HoldsService {
         input.dropoffId = String(dropoff.DropoffCode);
       }
       const journey = {
-        operatorName: chart.CompanyName ?? null, busType: chart.BusTypeName ?? null,
-        cancellationPolicy: chart.CancellationPolicy,
+        operatorName: busMeta?.CompanyName ?? chart.CompanyName ?? null,
+        busType: busMeta?.BusTypeName ?? chart.BusTypeName ?? null,
+        departureTime: busMeta?.DepartureTime ?? chart.DepartureTime ?? null,
+        arrivalTime: busMeta?.ArrivalTime ?? chart.ArrivalTime ?? null,
+        duration: busMeta?.Duration ?? null,
+        amenities: Array.isArray(busMeta?.Amenities) ? busMeta.Amenities : [],
+        bookingValidTill: busMeta?.BookingValidTill ?? chart.BookingValidTill ?? null,
+        cancellationPolicy: chart.CancellationPolicy?.length ? chart.CancellationPolicy : (busMeta?.CancellationPolicy ?? []),
         pickupSnapshot: pickup ? { code: pickup.PickupCode, name: pickup.PickupName, time: pickup.PickupTime, address: pickup.Address ?? null, landmark: pickup.Landmark ?? null, contact: pickup.Contact ?? null } : null,
         dropoffSnapshot: dropoff ? { code: dropoff.DropoffCode, name: dropoff.DropoffName, time: dropoff.DropoffTime, address: dropoff.Address ?? null, landmark: dropoff.Landmark ?? null, contact: dropoff.Contact ?? null } : null,
       };

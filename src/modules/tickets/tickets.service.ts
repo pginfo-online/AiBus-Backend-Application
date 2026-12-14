@@ -63,12 +63,15 @@ export class TicketsService {
           address: details.PickupInfo?.Address ?? pickup.address ?? null,
           landmark: details.PickupInfo?.Landmark ?? pickup.landmark ?? null,
           contact: details.PickupInfo?.Phone ?? pickup.contact ?? null,
-          departureDateTime: details.DepartureDateTime ?? null,
+          departureDateTime: details.DepartureDateTime ?? pickup.departureDateTime ?? null,
         },
         dropoffSnapshot: {
           ...dropoff,
-          arrivalDateTime: details.ArrivalDateTime ?? null,
+          arrivalDateTime: details.ArrivalDateTime ?? dropoff.arrivalDateTime ?? null,
         },
+        ...(!booking.cancellationPolicy && Array.isArray((details as any).Cancellations)
+          ? { cancellationPolicy: (details as any).Cancellations }
+          : {}),
       },
     });
   }
@@ -175,10 +178,18 @@ export class TicketsService {
     if (!details.ticketNumber || !details.pnrNumber)
       throw new NotFoundError("Confirmed operator ticket");
     const booking = details.booking;
+    const journey = (booking.passengerContext as any)?.journey || {};
+    const pickupSnap = (booking.pickupSnapshot as any) || {};
+    const dropoffSnap = (booking.dropoffSnapshot as any) || {};
     const pdfData: TicketPdfData = {
       ...booking,
       pickupLocation: booking.pickupLocation,
       dropoffLocation: booking.dropoffLocation,
+      departureTime: journey.departureTime || pickupSnap.departureDateTime || booking.pickupTime,
+      arrivalTime: journey.arrivalTime || dropoffSnap.arrivalDateTime || booking.dropoffTime,
+      duration: journey.duration || null,
+      amenities: journey.amenities || [],
+      cancellationPolicy: booking.cancellationPolicy || journey.cancellationPolicy || [],
       ticketNumber: details.ticketNumber,
       pnrNumber: details.pnrNumber,
       totalFare: Number(booking.totalFare),

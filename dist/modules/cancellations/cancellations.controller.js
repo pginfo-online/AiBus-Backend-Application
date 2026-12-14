@@ -84,6 +84,26 @@ class CancellationsController {
             next(error);
         }
     };
+    bulkCheckCancellability = async (req, res, next) => {
+        try {
+            const userId = req.user.sub;
+            const result = await this.cancellationsService.bulkCheckCancellability(req.body.items, userId);
+            response_1.ApiResponse.success(res, result, "Bulk cancellation preview computed");
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    bulkCancelSeats = async (req, res, next) => {
+        try {
+            const userId = req.user.sub;
+            const result = await this.cancellationsService.bulkCancelSeats(req.body.items, req.body.reason, userId, req.body.refundToWallet === true);
+            response_1.ApiResponse.success(res, result, "Bulk cancellation processed");
+        }
+        catch (error) {
+            next(error);
+        }
+    };
 }
 exports.CancellationsController = CancellationsController;
 //# sourceMappingURL=cancellations.controller.js.map

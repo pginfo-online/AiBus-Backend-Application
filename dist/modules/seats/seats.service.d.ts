@@ -3,6 +3,7 @@ export declare class SeatsService {
     private static instance;
     private gdsAdapter;
     private seatsLogger;
+    private inflight;
     private constructor();
     static getInstance(): SeatsService;
     getSeatChart(busId: number, params?: {

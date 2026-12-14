@@ -1,4 +1,4 @@
-import { ProfileInput } from "./users.validation";
+import { ProfileInput, WalletTopupIntentInput, WalletTopupVerifyInput } from "./users.validation";
 export declare class UsersService {
     private static instance;
     private constructor();
@@ -42,6 +42,27 @@ export declare class UsersService {
         contactEmail: string | null;
     }>;
     getWallet(userId: string): Promise<{
+        walletBalance: number;
+        transactions: {
+            id: string;
+            type: import(".prisma/client").$Enums.WalletTransactionType;
+            amount: number;
+            balanceAfter: number;
+            referenceType: string;
+            referenceId: string | null;
+            description: string | null;
+            createdAt: Date;
+        }[];
+    }>;
+    createWalletTopupIntent(userId: string, input: WalletTopupIntentInput): Promise<{
+        merchantTxnId: string;
+        gatewayOrderId: string;
+        amount: number;
+        currency: string;
+        gateway: "RAZORPAY";
+        sdkPayload: Record<string, unknown> | undefined;
+    }>;
+    verifyWalletTopup(userId: string, input: WalletTopupVerifyInput): Promise<{
         walletBalance: number;
         transactions: {
             id: string;

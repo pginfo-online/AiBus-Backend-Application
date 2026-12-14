@@ -7,6 +7,7 @@ exports.AuthService = void 0;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const crypto_1 = __importDefault(require("crypto"));
+const ms_1 = __importDefault(require("ms"));
 const uuid_1 = require("uuid");
 const env_1 = require("../../config/env");
 const database_1 = require("../../infrastructure/database");
@@ -16,6 +17,7 @@ const errors_1 = require("../../shared/errors");
 const client_1 = require("@prisma/client");
 class AuthService {
     static instance;
+    inflightRefreshes = new Map();
     constructor() { }
     static getInstance() {
         if (!AuthService.instance) {
@@ -96,16 +98,32 @@ class AuthService {
         };
     }
     async refreshTokens(rawRefreshToken, deviceInfo, ipAddress) {
+        if (!rawRefreshToken || typeof rawRefreshToken !== 'string') {
+            throw new errors_1.AuthenticationError('Refresh token is required');
+        }
+        const tokenHash = this.hashToken(rawRefreshToken);
+        const existing = this.inflightRefreshes.get(tokenHash);
+        if (existing) {
+            return existing;
+        }
+        const promise = this.executeRefreshTokens(rawRefreshToken, tokenHash, deviceInfo, ipAddress).finally(() => {
+            this.inflightRefreshes.delete(tokenHash);
+        });
+        this.inflightRefreshes.set(tokenHash, promise);
+        return promise;
+    }
+    async executeRefreshTokens(rawRefreshToken, tokenHash, deviceInfo, ipAddress) {
         const prisma = (0, database_1.getPrismaClient)();
-        // 1. Verify refresh token signature
-        let decoded;
+        // 1. Verify refresh token signature and issuer
         try {
-            decoded = jsonwebtoken_1.default.verify(rawRefreshToken, env_1.env.JWT_REFRESH_SECRET);
+            jsonwebtoken_1.default.verify(rawRefreshToken, env_1.env.JWT_REFRESH_SECRET, {
+                issuer: env_1.env.JWT_ISSUER,
+                algorithms: ['HS256'],
+            });
         }
         catch {
             throw new errors_1.AuthenticationError('Invalid or expired refresh token');
         }
-        const tokenHash = this.hashToken(rawRefreshToken);
         // 2. Lookup token in database
         const tokenRecord = await prisma.refreshToken.findUnique({
             where: { tokenHash },
@@ -120,7 +138,7 @@ class AuthService {
                 where: { familyId: tokenRecord.familyId },
                 data: { revokedAt: new Date() },
             });
-            throw new errors_1.AuthenticationError('Suspicious activity detected: Refresh token reuse. Please log in again.');
+            throw new errors_1.AuthenticationError('Session invalidated due to token reuse. Please log in again.');
         }
         // 4. Check if token has expired
         if (new Date() > tokenRecord.expiresAt) {
@@ -129,11 +147,14 @@ class AuthService {
         if (tokenRecord.user.status !== client_1.UserStatus.ACTIVE) {
             throw new errors_1.AuthenticationError('Account is not active');
         }
-        // 5. Revoke the used refresh token (Token Rotation)
-        await prisma.refreshToken.update({
-            where: { id: tokenRecord.id },
+        // 5. Revoke the used refresh token atomically (Token Rotation)
+        const rotated = await prisma.refreshToken.updateMany({
+            where: { id: tokenRecord.id, revokedAt: null },
             data: { revokedAt: new Date() },
         });
+        if (!rotated.count) {
+            throw new errors_1.AuthenticationError('Refresh token already used. Please log in again.');
+        }
         // 6. Generate next token in the same token family
         return this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress);
     }
@@ -154,7 +175,9 @@ class AuthService {
         // Refresh token (7 days)
         const refreshToken = jsonwebtoken_1.default.sign({ sub: userId, familyId: tokenFamily, tokenId }, env_1.env.JWT_REFRESH_SECRET, { expiresIn: env_1.env.JWT_REFRESH_EXPIRY, issuer: env_1.env.JWT_ISSUER });
         const tokenHash = this.hashToken(refreshToken);
-        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const refreshTtlMs = (0, ms_1.default)(env_1.env.JWT_REFRESH_EXPIRY) || 7 * 24 * 60 * 60 * 1000;
+        const accessTtlMs = (0, ms_1.default)(env_1.env.JWT_ACCESS_EXPIRY) || 15 * 60 * 1000;
+        const expiresAt = new Date(Date.now() + refreshTtlMs);
         // Persist refresh token
         await prisma.refreshToken.create({
             data: {
@@ -169,7 +192,7 @@ class AuthService {
         return {
             accessToken,
             refreshToken,
-            expiresIn: 15 * 60, // 15 mins in seconds
+            expiresIn: Math.floor(accessTtlMs / 1000),
         };
     }
     memoryOtpStore = new Map();

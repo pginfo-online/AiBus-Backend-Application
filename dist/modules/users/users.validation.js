@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.profileSchema = exports.passengerParamsSchema = exports.passengerSchema = exports.mobileSchema = exports.birthDateSchema = void 0;
+exports.walletTopupVerifySchema = exports.walletTopupIntentSchema = exports.profileSchema = exports.passengerParamsSchema = exports.passengerSchema = exports.mobileSchema = exports.birthDateSchema = void 0;
 const zod_1 = require("zod");
 const indianStates_1 = require("./indianStates");
 exports.birthDateSchema = zod_1.z
@@ -57,4 +57,13 @@ exports.profileSchema = zod_1.z
 })
     .strict()
     .partial();
+exports.walletTopupIntentSchema = zod_1.z.object({
+    amount: zod_1.z.coerce.number().min(10, "Minimum top-up amount is ₹10").max(50000, "Maximum top-up amount is ₹50,000"),
+});
+exports.walletTopupVerifySchema = zod_1.z.object({
+    merchantTxnId: zod_1.z.string().min(1),
+    gatewayOrderId: zod_1.z.string().min(1),
+    gatewayPaymentId: zod_1.z.string().min(1),
+    gatewaySignature: zod_1.z.string().min(1),
+});
 //# sourceMappingURL=users.validation.js.map

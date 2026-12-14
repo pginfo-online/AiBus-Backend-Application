@@ -73,6 +73,10 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
 
+  // Email (Resend)
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_FROM_EMAIL: z.string().email().default('otp@pginfo.online'),
+
   // SMS Gateway (Dreamz Technology DLT)
   SMS_GATEWAY_URL: z.string().url().default('http://trans.dreamztechnolgy.org/smsstatuswithid.aspx'),
   SMS_GATEWAY_MOBILE: z.string().default(''),

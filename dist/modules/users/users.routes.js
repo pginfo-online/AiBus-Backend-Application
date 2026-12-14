@@ -16,6 +16,8 @@ usersRouter.use(middleware_1.authenticate);
 usersRouter.get("/profile", controller.getProfile);
 usersRouter.patch("/profile", (0, validation_1.validate)({ body: users_validation_1.profileSchema }), controller.updateProfile);
 usersRouter.get("/wallet", controller.getWallet);
+usersRouter.post("/wallet/topup/intent", (0, validation_1.validate)({ body: users_validation_1.walletTopupIntentSchema }), controller.createWalletTopupIntent);
+usersRouter.post("/wallet/topup/verify", (0, validation_1.validate)({ body: users_validation_1.walletTopupVerifySchema }), controller.verifyWalletTopup);
 const passengers = new passengers_service_1.PassengersService();
 usersRouter.get("/passengers", (0, validation_1.validate)({ query: zod_1.z.object({}).strict() }), async (req, res, next) => {
     try {

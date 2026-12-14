@@ -6,6 +6,7 @@ export interface AuthTokens {
 }
 export declare class AuthService {
     private static instance;
+    private inflightRefreshes;
     private constructor();
     static getInstance(): AuthService;
     register(input: RegisterInput): Promise<{
@@ -17,6 +18,7 @@ export declare class AuthService {
         tokens: AuthTokens;
     }>;
     refreshTokens(rawRefreshToken: string, deviceInfo?: string, ipAddress?: string): Promise<AuthTokens>;
+    private executeRefreshTokens;
     logout(rawRefreshToken: string): Promise<void>;
     private generateTokenPair;
     private memoryOtpStore;

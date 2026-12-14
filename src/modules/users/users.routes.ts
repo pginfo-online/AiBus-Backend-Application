@@ -6,6 +6,8 @@ import {
   passengerSchema,
   passengerParamsSchema,
   profileSchema,
+  walletTopupIntentSchema,
+  walletTopupVerifySchema,
 } from "./users.validation";
 import { PassengersService } from "./passengers.service";
 import { ApiResponse } from "../../shared/utils/response";
@@ -23,6 +25,16 @@ usersRouter.patch(
   controller.updateProfile,
 );
 usersRouter.get("/wallet", controller.getWallet);
+usersRouter.post(
+  "/wallet/topup/intent",
+  validate({ body: walletTopupIntentSchema }),
+  controller.createWalletTopupIntent,
+);
+usersRouter.post(
+  "/wallet/topup/verify",
+  validate({ body: walletTopupVerifySchema }),
+  controller.verifyWalletTopup,
+);
 
 const passengers = new PassengersService();
 usersRouter.get(

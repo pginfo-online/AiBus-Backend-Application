@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { CancellationsController } from "./cancellations.controller";
 import {
+  authenticate,
   optionalAuth,
   validate,
 } from "../../app/middleware";
-import { cancelBookingSchema } from "../bookings/bookings.validation";
+import { bulkCancelSchema, cancelBookingSchema } from "../bookings/bookings.validation";
 
 const cancellationsRouter = Router();
 const controller = new CancellationsController();
@@ -28,15 +29,28 @@ cancellationsRouter.get(
   controller.getAgentBalance,
 );
 
-// 2. Booking-specific cancellation endpoints
-// Check if booking is cancellable and view live refund calculation
+// 2. Bulk cancellation endpoints (authenticated owner only; must be registered before /:bookingId)
+cancellationsRouter.post(
+  "/bulk/check",
+  authenticate,
+  validate({ body: bulkCancelSchema }),
+  controller.bulkCheckCancellability,
+);
+
+cancellationsRouter.post(
+  "/bulk",
+  authenticate,
+  validate({ body: bulkCancelSchema }),
+  controller.bulkCancelSeats,
+);
+
+// 3. Booking-specific cancellation endpoints
 cancellationsRouter.get(
   "/:bookingId/check",
   optionalAuth,
   controller.checkCancellability,
 );
 
-// Cancel seats with idempotency protection
 cancellationsRouter.post(
   "/:bookingId",
   optionalAuth,

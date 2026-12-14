@@ -56,8 +56,10 @@ function parseDeck(
       throw new Error(`Invalid GDS Chart response: missing seat, status, or fare data for sequence ${seqNo}`);
     }
 
+    // Fare array: [total_fare, base_fare, 0, 0, disc_fare?, 0]
     const totalFare = requiredNumber(fare[0], `SeatsStatus.Fares[${seqNo}][0]`);
     const baseFare = requiredNumber(fare[1], `SeatsStatus.Fares[${seqNo}][1]`);
+    const serviceTax = Math.round(Math.max(0, totalFare - baseFare) * 100) / 100;
 
     return {
       seq_no: seqNo,
@@ -71,9 +73,38 @@ function parseDeck(
       seat_status: requiredNumber(seatStatus, `SeatsStatus.Status[${seqNo}]`),
       total_fare: totalFare,
       base_fare: baseFare,
-      service_tax: totalFare - baseFare,
+      service_tax: serviceTax,
     };
   });
+}
+
+/**
+ * Computes starting BaseFare, ServiceTax, and TotalFare from Chart layout seats.
+ * Uses the lowest total_fare among available seats (status 1/2/3), falling back to any positive seat fare.
+ */
+export function computeStartingFareFromChartLayout(layout: GdsSeatLayoutItem[]): {
+  baseFare: number;
+  serviceTax: number;
+  totalFare: number;
+} | null {
+  const availablePositive = layout.filter(
+    (s) => [1, 2, 3].includes(s.seat_status) && Number.isFinite(s.total_fare) && s.total_fare > 0
+  );
+  const candidates = availablePositive.length > 0
+    ? availablePositive
+    : layout.filter((s) => Number.isFinite(s.total_fare) && s.total_fare > 0);
+
+  if (candidates.length === 0) return null;
+
+  const minSeat = candidates.reduce((best, curr) =>
+    curr.total_fare < best.total_fare ? curr : best
+  );
+
+  const totalFare = Math.round(minSeat.total_fare * 100) / 100;
+  const baseFare = Math.round(minSeat.base_fare * 100) / 100;
+  const serviceTax = Math.round(Math.max(0, totalFare - baseFare) * 100) / 100;
+
+  return { baseFare, serviceTax, totalFare };
 }
 
 export function parseGdsChartResponse(response: unknown, busId: number): GdsChartResponse {
@@ -138,11 +169,33 @@ export function parseGdsChartResponse(response: unknown, busId: number): GdsChar
   const dropoffs = Array.isArray(data.Dropoffs) ? data.Dropoffs : [];
   const info = chartLayout.Info;
 
+  const startingFare = computeStartingFareFromChartLayout(layout);
+  const uniqFares = Array.isArray(seatsStatus.UniqFares)
+    ? seatsStatus.UniqFares.filter((f): f is number => typeof f === 'number' && Number.isFinite(f))
+    : undefined;
+
+  const maxAllowedRaw = typeof data.MaxAllowedSeats === 'number' && Number.isFinite(data.MaxAllowedSeats)
+    ? data.MaxAllowedSeats
+    : 6;
+  const maxAllowedSeats = Math.max(1, Math.min(6, maxAllowedRaw));
+
   return {
     BusId: busId,
     TotalSeats: requiredNumber(info.TotalSeats, 'ChartLayout.Info.TotalSeats'),
     AvailableSeats: layout.filter((seat) => seat.seat_status === 1 || seat.seat_status === 2 || seat.seat_status === 3).length,
     Layout: layout,
+    MaxAllowedSeats: maxAllowedSeats,
+    PreponePostponePolicy: data.PreponePostponePolicy ?? undefined,
+    SuretyScore: typeof data.SuretyScore === 'number' ? data.SuretyScore : undefined,
+    HasPreHold: typeof data.HasPreHold === 'boolean' ? data.HasPreHold : undefined,
+    GstEnabled: typeof data.GstEnabled === 'boolean' ? data.GstEnabled : undefined,
+    PaxVerify: typeof data.PaxVerify === 'boolean' ? data.PaxVerify : undefined,
+    NonRefundable: typeof data.NonRefundable === 'boolean' ? data.NonRefundable : undefined,
+    IsCovidSafe: typeof data.IsCovidSafe === 'boolean' ? data.IsCovidSafe : undefined,
+    UniqFares: uniqFares,
+    BaseFare: startingFare?.baseFare,
+    TotalFare: startingFare?.totalFare,
+    ServiceTax: startingFare?.serviceTax,
     BoardingPoints: pickups.map((pickup, index) => {
       if (!isJsonObject(pickup)) {
         throw new Error(`Invalid GDS Chart response: Pickups[${index}] must be an object`);

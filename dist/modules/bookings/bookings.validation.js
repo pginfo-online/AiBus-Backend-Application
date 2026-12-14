@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.bookingStatusSchema = exports.cancelBookingSchema = exports.createCheckoutSessionSchema = exports.createBookingSchema = void 0;
+exports.bookingStatusSchema = exports.bulkCancelSchema = exports.cancelBookingSchema = exports.createCheckoutSessionSchema = exports.createBookingSchema = void 0;
 const zod_1 = require("zod");
 const holds_validation_1 = require("../holds/holds.validation");
 exports.createBookingSchema = zod_1.z.object({
@@ -45,6 +45,22 @@ exports.cancelBookingSchema = zod_1.z.object({
     ]).optional(),
     reason: zod_1.z.string().trim().max(500).optional(),
     refundToWallet: zod_1.z.boolean().optional(),
+});
+exports.bulkCancelSchema = zod_1.z.object({
+    items: zod_1.z
+        .array(zod_1.z.object({
+        bookingId: zod_1.z.string().trim().min(1),
+        seatNos: zod_1.z
+            .union([
+            zod_1.z.array(zod_1.z.string().trim().min(1).max(20)).min(1).max(6),
+            zod_1.z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
+        ])
+            .optional(),
+    }))
+        .min(1, 'Select at least one booking to cancel')
+        .max(20, 'Maximum 20 bookings can be cancelled in one bulk request'),
+    reason: zod_1.z.string().trim().max(500).optional(),
+    refundToWallet: zod_1.z.boolean().optional().default(false),
 });
 exports.bookingStatusSchema = zod_1.z.object({
     holdId: zod_1.z.coerce.string().min(1).optional(),

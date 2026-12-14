@@ -327,8 +327,8 @@ class BookingsService {
         // 1. Create or retrieve existing booking for active hold
         const booking = await this.createBooking(input, userId, explicitAgentId);
         if (Number(booking.totalFare) === Number(booking.walletAmount)) {
-            await (0, queues_1.addJob)(constants_1.QueueName.BOOKING_RECONCILIATION, 'complete-paid-booking', { bookingId: booking.id, providerHoldId: booking.providerHoldId });
-            return { booking, paymentIntent: null };
+            const confirmed = await this.confirmBooking(booking.id);
+            return { booking: confirmed, paymentIntent: null, confirmed: true };
         }
         // 2. Generate payment intent via PaymentsService
         const { PaymentsService } = await Promise.resolve().then(() => __importStar(require('../payments/payments.service')));
@@ -351,7 +351,7 @@ class BookingsService {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await prisma.booking.findUnique({
             where: { id: bookingId },
-            include: { seats: true, passengers: true },
+            include: { seats: true, passengers: true, ticket: true },
         });
         if (!booking) {
             throw new errors_1.NotFoundError('Booking not found');
@@ -371,7 +371,7 @@ class BookingsService {
             },
         });
         if (!claim.count)
-            return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true } });
+            return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true, ticket: true } });
         try {
             // Call GDS BookSeats
             const bookRes = await this.gdsAdapter.bookSeats(booking.providerHoldId, booking.seats.reduce((sum, seat) => sum + Number(seat.fareTotal), 0));
@@ -412,14 +412,31 @@ class BookingsService {
                 });
                 return { ...updated, ticket: createdTicket };
             });
-            await (0, queues_1.addJob)(constants_1.QueueName.TICKET_GENERATION, 'enrich-ticket', { bookingId: confirmedBooking.id }, { jobId: `ticket-${confirmedBooking.id}` });
-            // Queue confirmation notifications
+            const ticketJob = await (0, queues_1.addJob)(constants_1.QueueName.TICKET_GENERATION, 'enrich-ticket', { bookingId: confirmedBooking.id }, { jobId: `ticket-${confirmedBooking.id}` }).catch(() => null);
+            if (!ticketJob) {
+                void (async () => {
+                    try {
+                        const { TicketsService } = await Promise.resolve().then(() => __importStar(require('../tickets/tickets.service')));
+                        await TicketsService.getInstance().refreshProviderDetails(confirmedBooking.id);
+                    }
+                    catch (enrichErr) {
+                        this.bookingLogger.warn({ enrichErr, bookingId: confirmedBooking.id }, 'In-process ticket enrichment failed');
+                    }
+                })();
+            }
+            // Queue confirmation notifications (with direct Resend fallback when Redis/BullMQ is unavailable)
             try {
-                await (0, queues_1.addJob)(constants_1.QueueName.NOTIFICATION_EMAIL, 'booking-confirmation-email', {
+                const emailJob = await (0, queues_1.addJob)(constants_1.QueueName.NOTIFICATION_EMAIL, 'booking-confirmation-email', {
                     bookingId: confirmedBooking.id,
                     recipient: confirmedBooking.contactEmail,
                     bookingNumber: confirmedBooking.bookingNumber,
                 });
+                if (!emailJob) {
+                    const { ResendEmailService } = await Promise.resolve().then(() => __importStar(require('../../infrastructure/email/resendEmailService')));
+                    void ResendEmailService.getInstance()
+                        .sendBookingConfirmationEmail(confirmedBooking.id, confirmedBooking.contactEmail)
+                        .catch((emailErr) => this.bookingLogger.warn({ emailErr, bookingId: confirmedBooking.id }, 'In-process confirmation email failed'));
+                }
                 await (0, queues_1.addJob)(constants_1.QueueName.NOTIFICATION_SMS, 'booking-confirmation-sms', {
                     bookingId: confirmedBooking.id,
                     recipient: confirmedBooking.contactPhone,
@@ -427,7 +444,11 @@ class BookingsService {
                 });
             }
             catch (queueErr) {
-                this.bookingLogger.warn({ queueErr }, 'Failed to queue booking notifications');
+                this.bookingLogger.warn({ queueErr }, 'Failed to queue booking notifications; attempting direct email');
+                const { ResendEmailService } = await Promise.resolve().then(() => __importStar(require('../../infrastructure/email/resendEmailService')));
+                void ResendEmailService.getInstance()
+                    .sendBookingConfirmationEmail(confirmedBooking.id, confirmedBooking.contactEmail)
+                    .catch(() => { });
             }
             this.bookingLogger.info({ bookingId: confirmedBooking.id, pnr: bookRes.PNRNo, ticketNo: bookRes.TicketNo }, 'Booking confirmed successfully');
             return confirmedBooking;
@@ -486,7 +507,13 @@ class BookingsService {
         const limit = options?.limit ?? 100;
         const rows = await prisma.booking.findMany({
             where: { userId, ...filters },
-            include: { seats: true, passengers: true, ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } } },
+            include: {
+                seats: true,
+                passengers: true,
+                ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
+                cancellations: { select: { id: true, status: true, seatNos: true, refundAmount: true, chargeAmt: true, createdAt: true } },
+                refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } },
+            },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + (options ? 1 : 0),
             ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
         });

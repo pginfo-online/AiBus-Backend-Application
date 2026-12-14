@@ -1,3 +1,8 @@
+export interface CancellationPolicyRule {
+    Amt?: number;
+    Pct?: number;
+    Mins?: number;
+}
 export interface TicketPdfData {
     bookingNumber: string;
     ticketNumber: string;
@@ -11,6 +16,9 @@ export interface TicketPdfData {
     pickupTime: string;
     dropoffLocation: string;
     dropoffTime: string;
+    departureTime?: string | null;
+    arrivalTime?: string | null;
+    duration?: string | null;
     totalFare: number | string | unknown;
     baseFare?: number | string | unknown;
     operatorGst?: number | string | unknown;
@@ -30,7 +38,8 @@ export interface TicketPdfData {
     operatorHelpline?: string | null;
     pickupSnapshot?: unknown;
     dropoffSnapshot?: unknown;
-    cancellationPolicy?: unknown;
+    cancellationPolicy?: CancellationPolicyRule[] | unknown;
+    amenities?: string[] | unknown;
     passengers: {
         name: string;
         age: number;

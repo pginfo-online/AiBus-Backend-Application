@@ -55,12 +55,15 @@ class TicketsService {
                     address: details.PickupInfo?.Address ?? pickup.address ?? null,
                     landmark: details.PickupInfo?.Landmark ?? pickup.landmark ?? null,
                     contact: details.PickupInfo?.Phone ?? pickup.contact ?? null,
-                    departureDateTime: details.DepartureDateTime ?? null,
+                    departureDateTime: details.DepartureDateTime ?? pickup.departureDateTime ?? null,
                 },
                 dropoffSnapshot: {
                     ...dropoff,
-                    arrivalDateTime: details.ArrivalDateTime ?? null,
+                    arrivalDateTime: details.ArrivalDateTime ?? dropoff.arrivalDateTime ?? null,
                 },
+                ...(!booking.cancellationPolicy && Array.isArray(details.Cancellations)
+                    ? { cancellationPolicy: details.Cancellations }
+                    : {}),
             },
         });
     }
@@ -164,10 +167,18 @@ class TicketsService {
         if (!details.ticketNumber || !details.pnrNumber)
             throw new errors_1.NotFoundError("Confirmed operator ticket");
         const booking = details.booking;
+        const journey = booking.passengerContext?.journey || {};
+        const pickupSnap = booking.pickupSnapshot || {};
+        const dropoffSnap = booking.dropoffSnapshot || {};
         const pdfData = {
             ...booking,
             pickupLocation: booking.pickupLocation,
             dropoffLocation: booking.dropoffLocation,
+            departureTime: journey.departureTime || pickupSnap.departureDateTime || booking.pickupTime,
+            arrivalTime: journey.arrivalTime || dropoffSnap.arrivalDateTime || booking.dropoffTime,
+            duration: journey.duration || null,
+            amenities: journey.amenities || [],
+            cancellationPolicy: booking.cancellationPolicy || journey.cancellationPolicy || [],
             ticketNumber: details.ticketNumber,
             pnrNumber: details.pnrNumber,
             totalFare: Number(booking.totalFare),

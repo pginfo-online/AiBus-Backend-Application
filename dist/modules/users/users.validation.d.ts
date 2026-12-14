@@ -65,6 +65,17 @@ export declare const profileSchema: z.ZodObject<{
     personalPhone: z.ZodOptional<z.ZodOptional<z.ZodNullable<z.ZodString>>>;
     contactEmail: z.ZodOptional<z.ZodOptional<z.ZodNullable<z.ZodString>>>;
 }, z.core.$strict>;
+export declare const walletTopupIntentSchema: z.ZodObject<{
+    amount: z.ZodCoercedNumber<unknown>;
+}, z.core.$strip>;
+export declare const walletTopupVerifySchema: z.ZodObject<{
+    merchantTxnId: z.ZodString;
+    gatewayOrderId: z.ZodString;
+    gatewayPaymentId: z.ZodString;
+    gatewaySignature: z.ZodString;
+}, z.core.$strip>;
 export type PassengerInput = z.infer<typeof passengerSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;
+export type WalletTopupIntentInput = z.infer<typeof walletTopupIntentSchema>;
+export type WalletTopupVerifyInput = z.infer<typeof walletTopupVerifySchema>;
 //# sourceMappingURL=users.validation.d.ts.map
