@@ -1,6 +1,18 @@
 import { z } from "zod";
 import { INDIAN_STATES } from "../users/indianStates";
 
+const validPersonName = z
+  .string()
+  .trim()
+  .min(2, "Name must be at least 2 characters")
+  .max(100)
+  .refine(
+    (v) =>
+      /^\p{L}[\p{L}\p{M} .'’\-]*$/u.test(v) &&
+      (v.match(/\p{L}/gu)?.length ?? 0) >= 2,
+    "Name must contain letters only (no numbers or symbols)",
+  );
+
 export const passengerHoldSchema = z.object({
   seatNo: z.string().min(1, "seatNo is required"),
   seatTypeId: z.coerce.number().int().nonnegative().default(1),
@@ -16,7 +28,7 @@ export const passengerHoldSchema = z.object({
     z.enum(["M", "F"]),
   ),
   age: z.coerce.number().int().min(1).max(120),
-  name: z.string().trim().min(2, "Passenger name is required").max(100),
+  name: validPersonName,
   isAcSeat: z.boolean().default(false),
 });
 
@@ -37,7 +49,7 @@ export const holdSeatsSchema = z.object({
   pickupId: z.coerce.string().min(1).default("1"),
   dropoffId: z.coerce.string().min(1).default("1"),
   contactInfo: z.object({
-    customerName: z.string().trim().min(1).default("Traveller"),
+    customerName: validPersonName.default("Traveller"),
     email: z.string().trim().email().max(254),
     phone: z.string().trim().min(1).default("9876543210"),
     mobile: z.string().trim().min(1).default("9876543210"),

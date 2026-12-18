@@ -37,6 +37,7 @@ export declare const createBookingSchema: z.ZodObject<{
     cancellationPolicy: z.ZodOptional<z.ZodAny>;
     pickupSnapshot: z.ZodOptional<z.ZodAny>;
     dropoffSnapshot: z.ZodOptional<z.ZodAny>;
+    expectedPayable: z.ZodOptional<z.ZodNumber>;
     couponCode: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     useWallet: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;
 }, z.core.$strip>;
@@ -78,6 +79,7 @@ export declare const createCheckoutSessionSchema: z.ZodObject<{
     cancellationPolicy: z.ZodOptional<z.ZodAny>;
     pickupSnapshot: z.ZodOptional<z.ZodAny>;
     dropoffSnapshot: z.ZodOptional<z.ZodAny>;
+    expectedPayable: z.ZodOptional<z.ZodNumber>;
     couponCode: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     useWallet: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;
     gateway: z.ZodOptional<z.ZodDefault<z.ZodEnum<{

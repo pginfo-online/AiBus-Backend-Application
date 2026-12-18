@@ -31,6 +31,16 @@ class PaymentsController {
             next(error);
         }
     };
+    resumePayment = async (req, res, next) => {
+        try {
+            const { bookingId, merchantTxnId, gatewayOrderId } = req.body;
+            const intent = await this.paymentsService.createPaymentIntent({ bookingId, gateway: 'RAZORPAY' }, req.user?.sub, { merchantTxnId, gatewayOrderId });
+            response_1.ApiResponse.success(res, intent);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     verifyPayment = async (req, res, next) => {
         try {
             const result = await this.paymentsService.verifyPayment(req.body, req.user?.sub);

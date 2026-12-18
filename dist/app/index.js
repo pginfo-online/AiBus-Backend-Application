@@ -26,6 +26,7 @@ const tickets_routes_1 = __importDefault(require("../modules/tickets/tickets.rou
 const admin_routes_1 = __importDefault(require("../modules/admin/admin.routes"));
 const agents_routes_1 = __importDefault(require("../modules/agents/agents.routes"));
 const coupons_routes_1 = __importDefault(require("../modules/coupons/coupons.routes"));
+const support_routes_1 = __importDefault(require("../modules/support/support.routes"));
 const pino_http_1 = require("pino-http");
 const logger_1 = require("../infrastructure/logger");
 const swagger_ui_express_1 = __importDefault(require("swagger-ui-express"));
@@ -111,6 +112,7 @@ function createApp() {
     app.use(`${apiPrefix}/agents`, agents_routes_1.default);
     app.use(`${apiPrefix}/coupons`, coupons_routes_1.default);
     app.use(`${apiPrefix}/offers`, coupons_routes_1.default);
+    app.use(`${apiPrefix}/support`, support_routes_1.default);
     // Frontend aliases (/api/bus/* & /api/cities etc.)
     app.use('/api/coupons', coupons_routes_1.default);
     app.use('/api/offers', coupons_routes_1.default);

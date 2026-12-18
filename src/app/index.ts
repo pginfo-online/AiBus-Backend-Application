@@ -20,6 +20,7 @@ import ticketsRoutes from '../modules/tickets/tickets.routes';
 import adminRoutes from '../modules/admin/admin.routes';
 import agentsRoutes from '../modules/agents/agents.routes';
 import couponsRoutes from '../modules/coupons/coupons.routes';
+import supportRoutes from '../modules/support/support.routes';
 import { pinoHttp } from 'pino-http';
 import { logger } from '../infrastructure/logger';
 import swaggerUi from 'swagger-ui-express';
@@ -126,6 +127,7 @@ export function createApp(): Express {
   app.use(`${apiPrefix}/agents`, agentsRoutes);
   app.use(`${apiPrefix}/coupons`, couponsRoutes);
   app.use(`${apiPrefix}/offers`, couponsRoutes);
+  app.use(`${apiPrefix}/support`, supportRoutes);
 
   // Frontend aliases (/api/bus/* & /api/cities etc.)
   app.use('/api/coupons', couponsRoutes);

@@ -206,6 +206,53 @@ class UsersService {
         });
         return this.getWallet(userId);
     }
+    async verifyWalletTopupFromWebhook(params) {
+        const prisma = (0, database_1.getPrismaClient)();
+        const idempotencyKey = `wallet-topup:${params.gatewayPaymentId}`;
+        const existingTx = await prisma.walletTransaction.findUnique({
+            where: { idempotencyKey },
+        });
+        if (existingTx) {
+            return this.getWallet(existingTx.userId);
+        }
+        const verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
+            merchantTxnId: params.merchantTxnId,
+            gatewayOrderId: params.gatewayOrderId,
+            gatewayPaymentId: params.gatewayPaymentId,
+        });
+        if (!verified.success || verified.status !== "SUCCESS" || !verified.amount) {
+            throw new errors_1.ValidationError("Wallet top-up payment could not be verified as captured");
+        }
+        const creditAmount = Math.round(Number(verified.amount) * 100) / 100;
+        if (creditAmount <= 0) {
+            throw new errors_1.ValidationError("Invalid top-up amount");
+        }
+        await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw `SELECT id FROM users WHERE id = ${params.userId}::uuid FOR UPDATE`;
+            const duplicate = await tx.walletTransaction.findUnique({
+                where: { idempotencyKey },
+            });
+            if (duplicate)
+                return;
+            const updatedUser = await tx.user.update({
+                where: { id: params.userId },
+                data: { walletBalance: { increment: creditAmount } },
+            });
+            await tx.walletTransaction.create({
+                data: {
+                    userId: params.userId,
+                    type: "CREDIT",
+                    amount: creditAmount,
+                    balanceAfter: updatedUser.walletBalance,
+                    referenceType: "WALLET_TOPUP",
+                    referenceId: verified.gatewayPaymentId || params.gatewayOrderId,
+                    description: `Wallet top-up via Razorpay (${verified.paymentMethod || "Online"})`,
+                    idempotencyKey,
+                },
+            });
+        });
+        return this.getWallet(params.userId);
+    }
 }
 exports.UsersService = UsersService;
 //# sourceMappingURL=users.service.js.map

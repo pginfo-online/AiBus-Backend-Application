@@ -56,13 +56,14 @@ export class PaymentsService {
   public async createPaymentIntent(
     input: CreatePaymentIntentInput,
     userId?: string,
+    resume?: { merchantTxnId: string; gatewayOrderId: string },
   ) {
     const key = `lock:payment-intent:${input.bookingId}`;
     const owner = uuidv4();
     if (!(await acquireLock(key, owner, 30)))
       throw new ConflictError("Payment initiation is in progress");
     try {
-      return await this.createRazorpayIntent(input, userId);
+      return await this.createRazorpayIntent(input, userId, resume);
     } finally {
       await releaseLock(key, owner).catch(() =>
         paymentLogger.warn("Could not release payment intent lock"),
@@ -73,6 +74,7 @@ export class PaymentsService {
   private async createRazorpayIntent(
     input: CreatePaymentIntentInput,
     userId?: string,
+    resume?: { merchantTxnId: string; gatewayOrderId: string },
   ) {
     const prisma = getPrismaClient();
 
@@ -148,6 +150,13 @@ export class PaymentsService {
       Date.now() - new Date(existingPayment.createdAt).getTime() >
         14 * 60 * 1000;
 
+    if (resume && (
+      booking.status !== BookingStatus.PAYMENT_PENDING || !existingPayment || isExistingExpired ||
+      existingPayment.gateway !== "RAZORPAY" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
+      existingPayment.gatewayOrderId !== resume.gatewayOrderId
+    )) {
+      throw new ConflictError("This order is no longer available. Check booking status.");
+    }
     if (
       existingPayment &&
       !isExistingExpired &&
@@ -510,14 +519,31 @@ export class PaymentsService {
       const topup = await prisma.walletTopup.findFirst({
         where: { gateway: "RAZORPAY", gatewayOrderId: event.gatewayOrderId },
       });
-      if (!topup) throw new Error("Razorpay order is not recorded locally");
-      if (!event.gatewayPaymentId)
-        throw new Error("Topup payment identification pending");
-      await AgentsService.getInstance().confirmTopup(
-        topup.merchantTxnId,
-        event.gatewayPaymentId,
-        topup.agentId,
-      );
+      if (topup) {
+        if (!event.gatewayPaymentId)
+          throw new Error("Topup payment identification pending");
+        await AgentsService.getInstance().confirmTopup(
+          topup.merchantTxnId,
+          event.gatewayPaymentId,
+          topup.agentId,
+        );
+      } else {
+        const raw = event.rawPayload as {
+          payload?: { payment?: { entity?: { notes?: Record<string, string> } }; order?: { entity?: { notes?: Record<string, string> } } };
+        } | undefined;
+        const notes = raw?.payload?.payment?.entity?.notes || raw?.payload?.order?.entity?.notes;
+        if (notes?.purpose === "CUSTOMER_WALLET_TOPUP" && notes?.userId && event.gatewayPaymentId) {
+          const { UsersService } = await import("../users/users.service");
+          await UsersService.getInstance().verifyWalletTopupFromWebhook({
+            userId: notes.userId,
+            merchantTxnId: notes.merchantTxnId || event.merchantTxnId,
+            gatewayOrderId: event.gatewayOrderId,
+            gatewayPaymentId: event.gatewayPaymentId,
+          });
+        } else {
+          throw new Error("Razorpay order is not recorded locally");
+        }
+      }
     }
 
     await prisma.webhookEvent.update({

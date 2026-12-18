@@ -193,18 +193,28 @@ class BookingManagementService {
         if (!cancellableStatuses.includes(booking.status)) {
             throw new errors_1.ValidationError(`Cannot cancel booking in ${booking.status} status. Cancellable statuses: ${cancellableStatuses.join(', ')}`);
         }
-        const cancelledBooking = await prisma.$transaction(async (tx) => {
+        const { cancelledBooking, createdRefundId, walletCreditedAmount } = await prisma.$transaction(async (tx) => {
+            const now = new Date();
             // Update booking status
             const updated = await tx.booking.update({
                 where: { id: bookingId },
                 data: {
                     status: client_1.BookingStatus.CANCELLED,
+                    cancelledAt: now,
                     version: { increment: 1 },
                 },
                 include: { seats: true, passengers: true },
             });
+            await tx.bookingSeat.updateMany({
+                where: { bookingId, cancelledAt: null },
+                data: { cancelledAt: now },
+            });
+            await tx.seatHold.updateMany({
+                where: { bookingId, status: 'ACTIVE' },
+                data: { status: 'RELEASED' },
+            });
             // Create cancellation record
-            await tx.cancellation.create({
+            const cancellation = await tx.cancellation.create({
                 data: {
                     bookingId,
                     userId: booking.userId,
@@ -217,22 +227,62 @@ class BookingManagementService {
                     status: 'COMPLETED',
                 },
             });
-            return updated;
-        });
-        // Queue refund if requested and there was a successful payment
-        if (data.initiateRefund) {
-            const successPayment = booking.payments.find((p) => p.status === 'SUCCESS');
-            if (successPayment) {
-                await (0, queues_1.addJob)(constants_2.QueueName.REFUND_PROCESSING, `admin-refund-${bookingId}`, {
-                    bookingId,
-                    paymentId: successPayment.id,
-                    amount: Number(successPayment.amount),
-                    reason: `Admin-initiated cancellation: ${data.reason}`,
-                    initiatedBy: adminId,
-                }).catch((err) => {
-                    bookingMgmtLogger.error({ err: err.message, bookingId }, 'Failed to queue refund job');
-                });
+            let createdRefundId = null;
+            let walletCreditedAmount = 0;
+            if (data.initiateRefund) {
+                const successPayment = booking.payments.find((p) => p.status === 'SUCCESS');
+                if (successPayment) {
+                    const refundAmount = Number(successPayment.amount);
+                    const isWallet = successPayment.gateway === 'WALLET';
+                    const refund = await tx.refund.create({
+                        data: {
+                            bookingId,
+                            paymentId: successPayment.id,
+                            cancellationId: cancellation.id,
+                            userId: booking.userId,
+                            amount: refundAmount,
+                            status: isWallet ? 'COMPLETED' : 'PENDING',
+                            destination: isWallet ? 'WALLET' : 'ORIGINAL_PAYMENT_METHOD',
+                            reason: `Admin-initiated cancellation: ${data.reason}`,
+                            idempotencyKey: `admin-refund-${bookingId}-${cancellation.id}`,
+                            completedAt: isWallet ? now : null,
+                        },
+                    });
+                    if (isWallet && booking.userId) {
+                        const credited = await tx.user.update({
+                            where: { id: booking.userId },
+                            data: { walletBalance: { increment: refundAmount } },
+                        });
+                        await tx.walletTransaction.create({
+                            data: {
+                                userId: booking.userId,
+                                type: 'REFUND',
+                                amount: refundAmount,
+                                balanceAfter: credited.walletBalance,
+                                referenceType: 'CANCELLATION',
+                                referenceId: cancellation.id,
+                                description: `Admin cancellation refund for ${booking.bookingNumber}`,
+                                idempotencyKey: `admin-wallet-refund-${cancellation.id}`,
+                            },
+                        });
+                        walletCreditedAmount = refundAmount;
+                    }
+                    else if (successPayment.gateway === 'RAZORPAY') {
+                        createdRefundId = refund.id;
+                    }
+                }
             }
+            return { cancelledBooking: updated, createdRefundId, walletCreditedAmount };
+        });
+        // Queue Razorpay refund job with real Refund record ID
+        if (createdRefundId) {
+            await (0, queues_1.addJob)(constants_2.QueueName.REFUND_PROCESSING, `admin-refund-${createdRefundId}`, {
+                refundId: createdRefundId,
+                bookingId,
+                initiatedBy: adminId,
+            }).catch((err) => {
+                bookingMgmtLogger.error({ err: err.message, bookingId, refundId: createdRefundId }, 'Failed to queue refund job');
+            });
         }
         // Audit log
         await prisma.adminActivityLog.create({
@@ -245,6 +295,8 @@ class BookingManagementService {
                 details: {
                     reason: data.reason,
                     initiateRefund: data.initiateRefund,
+                    createdRefundId,
+                    walletCreditedAmount,
                     bookingNumber: booking.bookingNumber,
                 },
             },

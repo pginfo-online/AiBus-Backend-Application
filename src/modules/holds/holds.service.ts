@@ -1,3 +1,4 @@
+import { mayReuseHold } from './access';
 import { createHash } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { env } from '../../config/env';
@@ -94,17 +95,7 @@ export class HoldsService {
             })
           );
           if (conflict) {
-            const context = existingDbHold.passengerContext as { pickupId?: string; dropoffId?: string } | null;
-            const isSameUser = (userId && existingDbHold.userId === userId) || (!userId && !existingDbHold.userId);
-            const isSameSeats =
-              heldSeats.length === input.passengers.length &&
-              input.passengers.every((p) =>
-                heldSeats.some((hs) => {
-                  const s = typeof hs === 'string' ? hs : (hs.SeatNo || hs.seatNo);
-                  return String(s).trim().toUpperCase() === String(p.seatNo).trim().toUpperCase();
-                })
-              );
-            if (isSameUser && isSameSeats) {
+            if (mayReuseHold(existingDbHold.userId, userId, existingDbHold.passengerContext, requestHash)) {
               return {
                 id: existingDbHold.id,
                 holdId: existingDbHold.providerHoldId,

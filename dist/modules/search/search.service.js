@@ -215,6 +215,17 @@ class SearchService {
                 case 'departure_desc':
                     filtered.sort((a, b) => b.DepartureTime.localeCompare(a.DepartureTime));
                     break;
+                case 'duration_asc': {
+                    const toMinutes = (bus) => {
+                        const label = (0, dateTime_1.computeDurationLabel)(bus.DepartureTime, bus.ArrivalTime, bus.Duration) || '';
+                        const match = label.match(/(\d+)\s*h(?:\s*(\d+)\s*m)?/i);
+                        if (match)
+                            return Number(match[1]) * 60 + Number(match[2] || 0);
+                        return Number.MAX_SAFE_INTEGER;
+                    };
+                    filtered.sort((a, b) => toMinutes(a) - toMinutes(b));
+                    break;
+                }
             }
         }
         const { fromCityName, toCityName } = await this.resolveCityNames(query.fromCityId, query.toCityId);

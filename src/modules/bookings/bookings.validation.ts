@@ -28,6 +28,7 @@ export const createBookingSchema = z.object({
   cancellationPolicy: z.any().optional(),
   pickupSnapshot: z.any().optional(),
   dropoffSnapshot: z.any().optional(),
+  expectedPayable: z.number().finite().nonnegative().optional(),
   couponCode: z.string().trim().optional().nullable(),
   useWallet: z.boolean().optional().default(false),
 });

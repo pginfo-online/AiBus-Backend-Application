@@ -68,6 +68,16 @@ class BookingsController {
             next(error);
         }
     };
+    lookupBooking = async (req, res, next) => {
+        try {
+            const { identifier, contact } = req.body;
+            const booking = await this.bookingsService.lookupBooking(identifier, contact);
+            response_1.ApiResponse.success(res, booking);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
 }
 exports.BookingsController = BookingsController;
 //# sourceMappingURL=bookings.controller.js.map

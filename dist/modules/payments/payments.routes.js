@@ -13,6 +13,10 @@ const controller = new payments_controller_1.PaymentsController();
 paymentsRouter.post('/wallet-pay', middleware_1.authenticate, agents_middleware_1.requireAgentContext, agents_middleware_1.requireAgentKycApproved, (0, middleware_1.idempotencyMiddleware)(), controller.payWithWallet);
 // Create payment intent — allows both guest and authenticated users
 paymentsRouter.post('/intent', middleware_1.optionalAuth, (0, middleware_1.idempotencyMiddleware)(), (0, middleware_1.validate)({ body: payments_validation_1.createPaymentIntentSchema }), controller.createPaymentIntent);
+// Resume must never create a replacement order, even if the client is offline for hours.
+paymentsRouter.post('/resume', middleware_1.optionalAuth, (0, middleware_1.validate)({ body: payments_validation_1.verifyPaymentSchema.pick({ bookingId: true, merchantTxnId: true }).extend({
+        gatewayOrderId: payments_validation_1.verifyPaymentSchema.shape.gatewayOrderId.unwrap(),
+    }) }), controller.resumePayment);
 // Verify payment
 paymentsRouter.post('/verify', middleware_1.optionalAuth, (0, middleware_1.validate)({ body: payments_validation_1.verifyPaymentSchema }), controller.verifyPayment);
 // Payment gateway webhook (Razorpay)

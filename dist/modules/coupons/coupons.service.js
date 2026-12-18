@@ -30,17 +30,18 @@ class CouponsService {
         const val = coupon?.value ? Number(coupon.value) : 10;
         const isPct = coupon?.type === client_1.CouponType.PERCENTAGE;
         const maxD = coupon?.maxDiscount ? Number(coupon.maxDiscount) : null;
-        const minOrder = coupon?.minOrderValue ? Number(coupon.minOrderValue) : 200;
+        const minOrder = coupon?.minOrderValue ? Number(coupon.minOrderValue) : 0;
         if (isPct) {
             terms.push(`Use code ${code} to get ${val}% ${maxD ? `upto ₹${maxD} ` : ''}discount on bus bookings.`);
         }
         else {
             terms.push(`Use code ${code} to get flat ₹${val} discount on bus bookings.`);
         }
-        terms.push(`Offer applicable for minimum ticket value of Rs ${minOrder}.`);
+        if (minOrder)
+            terms.push(`Offer applicable for minimum ticket value of Rs ${minOrder}.`);
         terms.push('Offer valid only for bus ticket bookings on AiBus mobile app and website.');
-        terms.push('Offer is valid for verified users logged in via mobile number or email.');
-        terms.push(`Offer codes have an overall limit of ${coupon?.usageLimitPerUser || 1} time(s) per user.`);
+        if (coupon?.usageLimitPerUser)
+            terms.push(`Sign in to use this code. Limit of ${coupon.usageLimitPerUser} per account.`);
         return terms;
     }
     /**
@@ -54,12 +55,12 @@ class CouponsService {
         if (isPct && maxD) {
             discountBadge = `UPTO ₹${maxD} OFF`;
         }
-        const title = c.description || (isPct ? `Save up to Rs ${maxD || val} on bus tickets` : `Save flat Rs ${val} on bus tickets`);
+        const title = c.description || (isPct ? `Save ${val}% on bus tickets` : `Save flat Rs ${val} on bus tickets`);
         const subtitle = c.minOrderValue ? `Min. booking amount ₹${Number(c.minOrderValue)}` : 'No minimum booking amount';
         const expiryDate = new Date(c.validUntil);
-        const day = expiryDate.getUTCDate();
-        const month = expiryDate.toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' });
-        const formattedExpiry = `Valid till: ${day} ${month}`;
+        const formattedExpiry = 'Valid till ' + expiryDate.toLocaleDateString('en-IN', {
+            day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
+        });
         return {
             id: c.id,
             code: c.code.toUpperCase(),
@@ -117,8 +118,10 @@ class CouponsService {
         const coupon = await prisma.coupon.findUnique({
             where: { code: normalizedCode },
         });
-        if (!coupon) {
-            throw new errors_1.NotFoundError(`Coupon '${normalizedCode}' not found`);
+        const now = new Date();
+        if (!coupon || coupon.status !== client_1.CouponStatus.ACTIVE || coupon.validFrom > now || coupon.validUntil < now ||
+            (coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit)) {
+            throw new errors_1.NotFoundError('Coupon');
         }
         return this.formatCoupon(coupon);
     }
@@ -215,6 +218,8 @@ class CouponsService {
         // Round to 2 decimal places
         const discountAmount = Math.round(calculatedDiscount * 100) / 100;
         const finalPayableAmount = Math.round(Math.max(0, totalFare - discountAmount) * 100) / 100;
+        if (finalPayableAmount < 1)
+            throw new errors_1.ValidationError("This offer requires a payable fare of at least INR 1");
         this.couponLogger.info({
             code: normalizedCode,
             totalFare,

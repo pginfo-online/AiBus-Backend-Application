@@ -101,7 +101,8 @@ export class ResendEmailService {
 
   public async sendBookingConfirmationEmail(
     bookingId: string,
-    overrideRecipient?: string
+    overrideRecipient?: string,
+    options?: { force?: boolean }
   ): Promise<{ sent: boolean; id?: string; skipped?: boolean }> {
     const prisma = getPrismaClient();
 
@@ -124,19 +125,21 @@ export class ResendEmailService {
       return { sent: false, skipped: true };
     }
 
-    // Idempotency: ensure we do not send duplicate confirmation emails for the same booking
-    const alreadySent = await prisma.notification.findFirst({
-      where: {
-        bookingId: booking.id,
-        channel: NotificationChannel.EMAIL,
-        type: NotificationType.BOOKING_CONFIRMATION,
-        status: NotificationStatus.SENT,
-      },
-    });
+    // Idempotency: ensure we do not send duplicate confirmation emails for the same booking unless forced
+    if (!options?.force) {
+      const alreadySent = await prisma.notification.findFirst({
+        where: {
+          bookingId: booking.id,
+          channel: NotificationChannel.EMAIL,
+          type: NotificationType.BOOKING_CONFIRMATION,
+          status: NotificationStatus.SENT,
+        },
+      });
 
-    if (alreadySent) {
-      emailLogger.info({ bookingId }, 'Confirmation email already sent (idempotent)');
-      return { sent: true, skipped: true };
+      if (alreadySent) {
+        emailLogger.info({ bookingId }, 'Confirmation email already sent (idempotent)');
+        return { sent: true, skipped: true };
+      }
     }
 
     const ticketNo = booking.providerTicketNo || booking.ticket?.ticketNumber || booking.bookingNumber;

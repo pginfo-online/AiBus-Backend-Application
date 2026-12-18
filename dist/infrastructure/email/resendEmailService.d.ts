@@ -15,7 +15,9 @@ export declare class ResendEmailService {
         skipped?: boolean;
         reason?: string;
     }>;
-    sendBookingConfirmationEmail(bookingId: string, overrideRecipient?: string): Promise<{
+    sendBookingConfirmationEmail(bookingId: string, overrideRecipient?: string, options?: {
+        force?: boolean;
+    }): Promise<{
         sent: boolean;
         id?: string;
         skipped?: boolean;

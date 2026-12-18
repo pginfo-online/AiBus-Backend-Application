@@ -231,4 +231,64 @@ export class UsersService {
 
     return this.getWallet(userId);
   }
+
+  public async verifyWalletTopupFromWebhook(params: {
+    userId: string;
+    merchantTxnId: string;
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+  }) {
+    const prisma = getPrismaClient();
+    const idempotencyKey = `wallet-topup:${params.gatewayPaymentId}`;
+
+    const existingTx = await prisma.walletTransaction.findUnique({
+      where: { idempotencyKey },
+    });
+    if (existingTx) {
+      return this.getWallet(existingTx.userId);
+    }
+
+    const verified = await PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
+      merchantTxnId: params.merchantTxnId,
+      gatewayOrderId: params.gatewayOrderId,
+      gatewayPaymentId: params.gatewayPaymentId,
+    });
+
+    if (!verified.success || verified.status !== "SUCCESS" || !verified.amount) {
+      throw new ValidationError("Wallet top-up payment could not be verified as captured");
+    }
+
+    const creditAmount = Math.round(Number(verified.amount) * 100) / 100;
+    if (creditAmount <= 0) {
+      throw new ValidationError("Invalid top-up amount");
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${params.userId}::uuid FOR UPDATE`;
+      const duplicate = await tx.walletTransaction.findUnique({
+        where: { idempotencyKey },
+      });
+      if (duplicate) return;
+
+      const updatedUser = await tx.user.update({
+        where: { id: params.userId },
+        data: { walletBalance: { increment: creditAmount } },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          userId: params.userId,
+          type: "CREDIT",
+          amount: creditAmount,
+          balanceAfter: updatedUser.walletBalance,
+          referenceType: "WALLET_TOPUP",
+          referenceId: verified.gatewayPaymentId || params.gatewayOrderId,
+          description: `Wallet top-up via Razorpay (${verified.paymentMethod || "Online"})`,
+          idempotencyKey,
+        },
+      });
+    });
+
+    return this.getWallet(params.userId);
+  }
 }

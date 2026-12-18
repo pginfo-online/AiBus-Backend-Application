@@ -1,3 +1,4 @@
+import { mayCheckout } from '../holds/access';
 import { HoldsService } from '../holds/holds.service';
 import { v4 as uuidv4 } from 'uuid';
 import { env, isDevelopment } from '../../config/env';
@@ -60,11 +61,15 @@ export class BookingsService {
       : await prisma.seatHold.findUnique({
           where: { providerName_providerHoldId: { providerName: 'GDS', providerHoldId: input.holdId } },
         });
-    if (!hold || (hold.userId && userId && hold.userId !== userId) || (!hold.userId && !userId && !isUuid)) {
+    if (!hold || !mayCheckout(hold.userId, userId, isUuid)) {
       throw new NotFoundError('Seat hold not found');
     }
     if (!hold.userId && userId) {
-      await prisma.seatHold.update({ where: { id: hold.id }, data: { userId } }).catch(() => {});
+      const claimed = await prisma.seatHold.updateMany({
+        where: { id: hold.id, userId: null, bookingId: null, status: HoldStatus.ACTIVE, expiresAt: { gt: new Date() } },
+        data: { userId },
+      });
+      if (!claimed.count) throw new ConflictError('Hold already claimed or no longer active');
       hold.userId = userId;
     }
     if (hold.status !== HoldStatus.ACTIVE || hold.expiresAt <= new Date()) {
@@ -157,6 +162,11 @@ export class BookingsService {
       couponDiscount = validation.discountAmount;
       effectivePayableFare = validation.finalPayableAmount;
       appliedCoupon = validation.coupon;
+    }
+
+    // A changed price requires new consent before any wallet debit or gateway order.
+    if (input.expectedPayable !== undefined && Math.round(input.expectedPayable * 100) !== Math.round(effectivePayableFare * 100)) {
+      throw new ConflictError('Payable fare changed. Review the fare and offer again.');
     }
 
     if (!agentId && effectivePayableFare < 1) {
@@ -309,6 +319,17 @@ export class BookingsService {
       { bookingId: booking.id, bookingNumber: booking.bookingNumber },
       'Booking created in HELD status — awaiting payment verification before GDS BookSeats'
     );
+
+    if (booking.status === BookingStatus.PAYMENT_SUCCESS && booking.providerHoldId) {
+      await addJob(
+        QueueName.BOOKING_RECONCILIATION,
+        'complete-paid-booking',
+        { bookingId: booking.id, providerHoldId: booking.providerHoldId },
+        { jobId: `reconcile-${booking.id}` }
+      ).catch((err) => {
+        this.bookingLogger.warn({ err, bookingId: booking.id }, 'Failed to enqueue booking confirmation after 100% wallet payment');
+      });
+    }
 
     // NOTE: GDS BookSeats (confirmBooking) must ONLY be called after payment verification.
     // The payment lifecycle is: HELD → PAYMENT_PENDING → PAYMENT_SUCCESS → CONFIRMED.
@@ -584,6 +605,45 @@ export class BookingsService {
     if (booking?.providerHoldId) return this.gdsAdapter.checkBookingStatus(booking.providerHoldId);
     if (!holdId) throw new ValidationError('HoldId or BookingId is required');
     return HoldsService.getInstance().checkHoldStatus(holdId, userId);
+  }
+
+  public async lookupBooking(identifier: string, contact: string) {
+    const prisma = getPrismaClient();
+    const cleanId = identifier.trim();
+    const cleanContact = contact.trim();
+    const phoneDigits = cleanContact.replace(/\D/g, '').slice(-10);
+    const emailLower = cleanContact.toLowerCase();
+
+    const booking = await prisma.booking.findFirst({
+      where: {
+        OR: [
+          { bookingNumber: { equals: cleanId, mode: 'insensitive' } },
+          { providerTicketNo: { equals: cleanId, mode: 'insensitive' } },
+          { providerPnrNo: { equals: cleanId, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        seats: true,
+        passengers: true,
+        ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
+        cancellations: true,
+        refunds: true,
+      },
+    });
+
+    if (!booking) {
+      throw new NotFoundError('No booking matched those details');
+    }
+
+    const bookingPhoneDigits = (booking.contactPhone || '').replace(/\D/g, '').slice(-10);
+    const phoneMatch = phoneDigits.length === 10 && bookingPhoneDigits === phoneDigits;
+    const emailMatch = cleanContact.includes('@') && (booking.contactEmail || '').toLowerCase() === emailLower;
+
+    if (!phoneMatch && !emailMatch) {
+      throw new NotFoundError('No booking matched those details');
+    }
+
+    return booking;
   }
 
   private generateBookingNumber(): string {

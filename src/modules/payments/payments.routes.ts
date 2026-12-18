@@ -29,6 +29,16 @@ paymentsRouter.post(
   controller.createPaymentIntent
 );
 
+// Resume must never create a replacement order, even if the client is offline for hours.
+paymentsRouter.post(
+  '/resume',
+  optionalAuth,
+  validate({ body: verifyPaymentSchema.pick({ bookingId: true, merchantTxnId: true }).extend({
+    gatewayOrderId: verifyPaymentSchema.shape.gatewayOrderId.unwrap(),
+  }) }),
+  controller.resumePayment
+);
+
 // Verify payment
 paymentsRouter.post(
   '/verify',

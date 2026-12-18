@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BookingsService = void 0;
+const access_1 = require("../holds/access");
 const holds_service_1 = require("../holds/holds.service");
 const database_1 = require("../../infrastructure/database");
 const gdsAdapter_1 = require("../../providers/gds/gdsAdapter");
@@ -79,11 +80,16 @@ class BookingsService {
             : await prisma.seatHold.findUnique({
                 where: { providerName_providerHoldId: { providerName: 'GDS', providerHoldId: input.holdId } },
             });
-        if (!hold || (hold.userId && userId && hold.userId !== userId) || (!hold.userId && !userId && !isUuid)) {
+        if (!hold || !(0, access_1.mayCheckout)(hold.userId, userId, isUuid)) {
             throw new errors_1.NotFoundError('Seat hold not found');
         }
         if (!hold.userId && userId) {
-            await prisma.seatHold.update({ where: { id: hold.id }, data: { userId } }).catch(() => { });
+            const claimed = await prisma.seatHold.updateMany({
+                where: { id: hold.id, userId: null, bookingId: null, status: client_1.HoldStatus.ACTIVE, expiresAt: { gt: new Date() } },
+                data: { userId },
+            });
+            if (!claimed.count)
+                throw new errors_1.ConflictError('Hold already claimed or no longer active');
             hold.userId = userId;
         }
         if (hold.status !== client_1.HoldStatus.ACTIVE || hold.expiresAt <= new Date()) {
@@ -169,6 +175,10 @@ class BookingsService {
             couponDiscount = validation.discountAmount;
             effectivePayableFare = validation.finalPayableAmount;
             appliedCoupon = validation.coupon;
+        }
+        // A changed price requires new consent before any wallet debit or gateway order.
+        if (input.expectedPayable !== undefined && Math.round(input.expectedPayable * 100) !== Math.round(effectivePayableFare * 100)) {
+            throw new errors_1.ConflictError('Payable fare changed. Review the fare and offer again.');
         }
         if (!agentId && effectivePayableFare < 1) {
             throw new errors_1.ValidationError('Razorpay checkout requires a payable fare of at least INR 1');
@@ -313,6 +323,11 @@ class BookingsService {
             return createdBooking;
         });
         this.bookingLogger.info({ bookingId: booking.id, bookingNumber: booking.bookingNumber }, 'Booking created in HELD status — awaiting payment verification before GDS BookSeats');
+        if (booking.status === client_1.BookingStatus.PAYMENT_SUCCESS && booking.providerHoldId) {
+            await (0, queues_1.addJob)(constants_1.QueueName.BOOKING_RECONCILIATION, 'complete-paid-booking', { bookingId: booking.id, providerHoldId: booking.providerHoldId }, { jobId: `reconcile-${booking.id}` }).catch((err) => {
+                this.bookingLogger.warn({ err, bookingId: booking.id }, 'Failed to enqueue booking confirmation after 100% wallet payment');
+            });
+        }
         // NOTE: GDS BookSeats (confirmBooking) must ONLY be called after payment verification.
         // The payment lifecycle is: HELD → PAYMENT_PENDING → PAYMENT_SUCCESS → CONFIRMED.
         // Confirmation runs in a background worker after durable payment persistence.
@@ -536,6 +551,39 @@ class BookingsService {
         if (!holdId)
             throw new errors_1.ValidationError('HoldId or BookingId is required');
         return holds_service_1.HoldsService.getInstance().checkHoldStatus(holdId, userId);
+    }
+    async lookupBooking(identifier, contact) {
+        const prisma = (0, database_1.getPrismaClient)();
+        const cleanId = identifier.trim();
+        const cleanContact = contact.trim();
+        const phoneDigits = cleanContact.replace(/\D/g, '').slice(-10);
+        const emailLower = cleanContact.toLowerCase();
+        const booking = await prisma.booking.findFirst({
+            where: {
+                OR: [
+                    { bookingNumber: { equals: cleanId, mode: 'insensitive' } },
+                    { providerTicketNo: { equals: cleanId, mode: 'insensitive' } },
+                    { providerPnrNo: { equals: cleanId, mode: 'insensitive' } },
+                ],
+            },
+            include: {
+                seats: true,
+                passengers: true,
+                ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
+                cancellations: true,
+                refunds: true,
+            },
+        });
+        if (!booking) {
+            throw new errors_1.NotFoundError('No booking matched those details');
+        }
+        const bookingPhoneDigits = (booking.contactPhone || '').replace(/\D/g, '').slice(-10);
+        const phoneMatch = phoneDigits.length === 10 && bookingPhoneDigits === phoneDigits;
+        const emailMatch = cleanContact.includes('@') && (booking.contactEmail || '').toLowerCase() === emailLower;
+        if (!phoneMatch && !emailMatch) {
+            throw new errors_1.NotFoundError('No booking matched those details');
+        }
+        return booking;
     }
     generateBookingNumber() {
         const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');

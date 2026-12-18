@@ -1,8 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TicketsController = void 0;
-const database_1 = require("../../infrastructure/database");
-const errors_1 = require("../../shared/errors");
 const tickets_service_1 = require("./tickets.service");
 const response_1 = require("../../shared/utils/response");
 class TicketsController {
@@ -28,20 +26,6 @@ class TicketsController {
             const ticketNumber = Array.isArray(req.params.ticketNumber)
                 ? req.params.ticketNumber[0]
                 : req.params.ticketNumber;
-            const owner = await (0, database_1.getPrismaClient)().booking.findFirst({
-                where: {
-                    ...(req.user?.sub
-                        ? { OR: [{ userId: req.user.sub }, { userId: null }] }
-                        : {}),
-                    OR: [
-                        { providerTicketNo: ticketNumber },
-                        { ticket: { ticketNumber } },
-                    ],
-                },
-                select: { id: true },
-            });
-            if (!owner)
-                throw new errors_1.NotFoundError("Ticket not found");
             const ticket = await this.ticketsService.getTicketByTicketNumber(ticketNumber, req.user?.sub);
             response_1.ApiResponse.success(res, ticket);
         }
@@ -83,6 +67,18 @@ class TicketsController {
             res.setHeader("Content-Disposition", `inline; filename="${fileName}"`);
             res.setHeader("Content-Length", buffer.length);
             res.end(buffer);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    resendTicketEmail = async (req, res, next) => {
+        try {
+            const rawId = req.params.bookingId;
+            const bookingId = Array.isArray(rawId) ? rawId[0] : String(rawId || "");
+            const email = typeof req.body?.email === "string" ? req.body.email : undefined;
+            const result = await this.ticketsService.resendTicketEmail(bookingId, req.user?.sub, email);
+            response_1.ApiResponse.success(res, result, result.sent ? "Ticket email dispatched" : "Ticket email skipped");
         }
         catch (error) {
             next(error);

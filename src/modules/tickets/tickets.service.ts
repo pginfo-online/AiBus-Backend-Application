@@ -14,15 +14,11 @@ export class TicketsService {
   async getGdsBookingDetails(pnr: string, ticketNo: string, userId?: string) {
     const booking = await getPrismaClient().booking.findFirst({
       where: {
-        OR: [
-          { providerPnrNo: pnr, providerTicketNo: ticketNo },
-          { providerPnrNo: pnr },
-          { providerTicketNo: ticketNo },
-        ],
+        providerPnrNo: pnr, providerTicketNo: ticketNo,
       },
       select: { id: true, userId: true },
     });
-    if (booking?.userId && userId && booking.userId !== userId) {
+    if (!booking || (booking.userId && booking.userId !== userId)) {
       throw new NotFoundError("Booking");
     }
     return GdsAdapter.getInstance().getBookingDetails(pnr, ticketNo);
@@ -87,7 +83,7 @@ export class TicketsService {
     const booking = await db.booking.findFirst({
       where: {
         ...where,
-        ...(userId ? { OR: [{ userId }, { userId: null }] } : {}),
+        ...(userId ? { OR: [{ userId }, ...("id" in where ? [{ userId: null }] : [])] } : { userId: null }),
       },
       include: {
         seats: true,
@@ -133,7 +129,7 @@ export class TicketsService {
         },
       },
     });
-    if (!booking) throw new NotFoundError("Booking");
+    if (!booking || (!booking.userId && booking.id !== identifier)) throw new NotFoundError("Booking");
     // Read paths never issue tickets or manufacture operator identifiers.
     const issued = [
       "CONFIRMED",
@@ -158,9 +154,10 @@ export class TicketsService {
     };
   }
   async getTicketByTicketNumber(ticketNumber: string, userId?: string) {
+    if (!userId) throw new NotFoundError("Ticket");
     const booking = await getPrismaClient().booking.findFirst({
       where: {
-        ...(userId ? { userId } : {}),
+        userId,
         OR: [
           { providerTicketNo: ticketNumber },
           { providerPnrNo: ticketNumber },
@@ -205,6 +202,25 @@ export class TicketsService {
     return {
       buffer,
       fileName: `AiBus-Ticket-${details.ticketNumber.replace(/[^a-zA-Z0-9-]/g, "")}.pdf`,
+    };
+  }
+
+  async resendTicketEmail(identifier: string, userId?: string, overrideEmail?: string) {
+    const details = await this.getTicketByBookingId(identifier, false, userId);
+    if (!details.ticketNumber || !details.pnrNumber) {
+      throw new NotFoundError("Confirmed operator ticket");
+    }
+    const { ResendEmailService } = await import("../../infrastructure/email/resendEmailService");
+    const targetEmail = (overrideEmail || details.booking.contactEmail || "").trim();
+    const res = await ResendEmailService.getInstance().sendBookingConfirmationEmail(
+      details.booking.id,
+      targetEmail,
+      { force: true },
+    );
+    return {
+      sent: res.sent,
+      skipped: Boolean(res.skipped),
+      recipient: targetEmail,
     };
   }
 }

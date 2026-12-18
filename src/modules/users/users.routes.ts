@@ -78,6 +78,17 @@ usersRouter.post(
     }
   },
 );
+usersRouter.delete(
+  "/passengers/:id",
+  validate({ params: passengerParamsSchema }),
+  async (req, res, next) => {
+    try {
+      ApiResponse.success(res, await passengers.remove(req.user!.sub, String(req.params.id)), "Passenger removed");
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 usersRouter.patch(
   "/passengers/:id",
   validate({ params: passengerParamsSchema, body: passengerSchema }),

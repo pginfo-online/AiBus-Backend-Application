@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PaymentsService = void 0;
 const paymentRedirect_1 = require("./paymentRedirect");
@@ -32,19 +65,19 @@ class PaymentsService {
         }
         return PaymentsService.instance;
     }
-    async createPaymentIntent(input, userId) {
+    async createPaymentIntent(input, userId, resume) {
         const key = `lock:payment-intent:${input.bookingId}`;
         const owner = (0, uuid_1.v4)();
         if (!(await (0, redis_1.acquireLock)(key, owner, 30)))
             throw new errors_1.ConflictError("Payment initiation is in progress");
         try {
-            return await this.createRazorpayIntent(input, userId);
+            return await this.createRazorpayIntent(input, userId, resume);
         }
         finally {
             await (0, redis_1.releaseLock)(key, owner).catch(() => paymentLogger.warn("Could not release payment intent lock"));
         }
     }
-    async createRazorpayIntent(input, userId) {
+    async createRazorpayIntent(input, userId, resume) {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await prisma.booking.findUnique({
             where: { id: input.bookingId },
@@ -96,6 +129,11 @@ class PaymentsService {
         const isExistingExpired = existingPayment &&
             Date.now() - new Date(existingPayment.createdAt).getTime() >
                 14 * 60 * 1000;
+        if (resume && (booking.status !== client_1.BookingStatus.PAYMENT_PENDING || !existingPayment || isExistingExpired ||
+            existingPayment.gateway !== "RAZORPAY" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
+            existingPayment.gatewayOrderId !== resume.gatewayOrderId)) {
+            throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
+        }
         if (existingPayment &&
             !isExistingExpired &&
             existingPayment.gateway === "RAZORPAY") {
@@ -408,11 +446,27 @@ class PaymentsService {
             const topup = await prisma.walletTopup.findFirst({
                 where: { gateway: "RAZORPAY", gatewayOrderId: event.gatewayOrderId },
             });
-            if (!topup)
-                throw new Error("Razorpay order is not recorded locally");
-            if (!event.gatewayPaymentId)
-                throw new Error("Topup payment identification pending");
-            await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, event.gatewayPaymentId, topup.agentId);
+            if (topup) {
+                if (!event.gatewayPaymentId)
+                    throw new Error("Topup payment identification pending");
+                await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, event.gatewayPaymentId, topup.agentId);
+            }
+            else {
+                const raw = event.rawPayload;
+                const notes = raw?.payload?.payment?.entity?.notes || raw?.payload?.order?.entity?.notes;
+                if (notes?.purpose === "CUSTOMER_WALLET_TOPUP" && notes?.userId && event.gatewayPaymentId) {
+                    const { UsersService } = await Promise.resolve().then(() => __importStar(require("../users/users.service")));
+                    await UsersService.getInstance().verifyWalletTopupFromWebhook({
+                        userId: notes.userId,
+                        merchantTxnId: notes.merchantTxnId || event.merchantTxnId,
+                        gatewayOrderId: event.gatewayOrderId,
+                        gatewayPaymentId: event.gatewayPaymentId,
+                    });
+                }
+                else {
+                    throw new Error("Razorpay order is not recorded locally");
+                }
+            }
         }
         await prisma.webhookEvent.update({
             where: { id: receipt.id },

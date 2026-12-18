@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Request, Response, NextFunction } from 'express';
+import { ZodError } from 'zod';
 import { AppError } from '../../shared/errors';
 import { logger } from '../../infrastructure/logger';
 import { isProduction } from '../../config/env';
@@ -45,6 +46,25 @@ export function errorHandler(
         ...(Object.keys(err.metadata).length > 0
           ? { details: err.metadata }
           : {}),
+        requestId,
+      },
+    });
+    return;
+  }
+
+  if (err instanceof ZodError) {
+    const details = err.issues.map((issue) => ({
+      field: issue.path.join('.'),
+      message: issue.message,
+      code: issue.code,
+    }));
+    logger.warn({ requestId, details }, 'Zod validation error');
+    res.status(400).json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        details: { details },
         requestId,
       },
     });

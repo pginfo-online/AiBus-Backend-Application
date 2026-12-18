@@ -16,6 +16,9 @@ bookingsRouter.post('/checkout-session', optionalAuth, validate({ body: createCh
 // Get current user's bookings (authenticated)
 bookingsRouter.get('/my-bookings', authenticate, validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(100).optional(), cursor: z.string().uuid().optional(), filter: z.enum(['UPCOMING', 'PAST_TRIPS', 'CANCELLED']).optional() }) }), controller.getUserBookings);
 
+// Self-service booking lookup by Booking Number / Ticket No / PNR + Phone or Email
+bookingsRouter.post('/lookup', validate({ body: z.object({ identifier: z.string().trim().min(3).max(80), contact: z.string().trim().min(5).max(254) }) }), controller.lookupBooking);
+
 // Check booking status against Hold ID or Booking ID (Mantis GDS /ota/bookingstatusv2)
 bookingsRouter.post('/status', optionalAuth, controller.checkBookingStatus);
 bookingsRouter.get('/status/:holdId', optionalAuth, controller.checkBookingStatus);

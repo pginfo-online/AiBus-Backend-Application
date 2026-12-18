@@ -46,6 +46,14 @@ usersRouter.post("/passengers", (0, validation_1.validate)({ body: users_validat
         next(error);
     }
 });
+usersRouter.delete("/passengers/:id", (0, validation_1.validate)({ params: users_validation_1.passengerParamsSchema }), async (req, res, next) => {
+    try {
+        response_1.ApiResponse.success(res, await passengers.remove(req.user.sub, String(req.params.id)), "Passenger removed");
+    }
+    catch (error) {
+        next(error);
+    }
+});
 usersRouter.patch("/passengers/:id", (0, validation_1.validate)({ params: users_validation_1.passengerParamsSchema, body: users_validation_1.passengerSchema }), async (req, res, next) => {
     try {
         response_1.ApiResponse.success(res, await passengers.save(req.user.sub, req.body, String(req.params.id)), "Passenger updated");

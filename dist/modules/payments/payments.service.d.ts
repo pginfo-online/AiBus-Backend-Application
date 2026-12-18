@@ -5,7 +5,10 @@ export declare class PaymentsService {
     private ticketsService;
     private constructor();
     static getInstance(): PaymentsService;
-    createPaymentIntent(input: CreatePaymentIntentInput, userId?: string): Promise<{
+    createPaymentIntent(input: CreatePaymentIntentInput, userId?: string, resume?: {
+        merchantTxnId: string;
+        gatewayOrderId: string;
+    }): Promise<{
         paymentId: string;
         merchantTxnId: string;
         amount: number;

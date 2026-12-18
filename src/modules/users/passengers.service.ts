@@ -4,6 +4,12 @@ import { PassengerInput } from "./users.validation";
 import { createHash } from "node:crypto";
 
 export class PassengersService {
+  async remove(userId: string, id: string) {
+    const result = await getPrismaClient().savedPassenger.deleteMany({ where: { id, userId } });
+    if (!result.count) throw new NotFoundError("Passenger");
+    return { id };
+  }
+
   async list(userId: string) {
     return getPrismaClient().savedPassenger.findMany({
       where: { userId },

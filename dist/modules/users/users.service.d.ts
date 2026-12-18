@@ -75,5 +75,23 @@ export declare class UsersService {
             createdAt: Date;
         }[];
     }>;
+    verifyWalletTopupFromWebhook(params: {
+        userId: string;
+        merchantTxnId: string;
+        gatewayOrderId: string;
+        gatewayPaymentId: string;
+    }): Promise<{
+        walletBalance: number;
+        transactions: {
+            id: string;
+            type: import(".prisma/client").$Enums.WalletTransactionType;
+            amount: number;
+            balanceAfter: number;
+            referenceType: string;
+            referenceId: string | null;
+            description: string | null;
+            createdAt: Date;
+        }[];
+    }>;
 }
 //# sourceMappingURL=users.service.d.ts.map

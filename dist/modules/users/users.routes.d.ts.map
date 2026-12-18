@@ -1,1 +1,1 @@
-{"version":3,"file":"users.routes.d.ts","sourceRoot":"","sources":["../../../src/modules/users/users.routes.ts"],"names":[],"mappings":"AAeA,QAAA,MAAM,WAAW,4CAAW,CAAC;AAiF7B,OAAO,EAAE,WAAW,EAAE,CAAC;AACvB,eAAe,WAAW,CAAC"}
+{"version":3,"file":"users.routes.d.ts","sourceRoot":"","sources":["../../../src/modules/users/users.routes.ts"],"names":[],"mappings":"AAeA,QAAA,MAAM,WAAW,4CAAW,CAAC;AA4F7B,OAAO,EAAE,WAAW,EAAE,CAAC;AACvB,eAAe,WAAW,CAAC"}

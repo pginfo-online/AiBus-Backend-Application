@@ -70,4 +70,14 @@ export class BookingsController {
       next(error);
     }
   };
+
+  public lookupBooking = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { identifier, contact } = req.body as { identifier: string; contact: string };
+      const booking = await this.bookingsService.lookupBooking(identifier, contact);
+      ApiResponse.success(res, booking);
+    } catch (error) {
+      next(error);
+    }
+  };
 }

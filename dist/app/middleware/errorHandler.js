@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.errorHandler = errorHandler;
 exports.notFoundHandler = notFoundHandler;
 const axios_1 = __importDefault(require("axios"));
+const zod_1 = require("zod");
 const errors_1 = require("../../shared/errors");
 const logger_1 = require("../../infrastructure/logger");
 const env_1 = require("../../config/env");
@@ -39,6 +40,24 @@ function errorHandler(err, req, res, _next) {
                 ...(Object.keys(err.metadata).length > 0
                     ? { details: err.metadata }
                     : {}),
+                requestId,
+            },
+        });
+        return;
+    }
+    if (err instanceof zod_1.ZodError) {
+        const details = err.issues.map((issue) => ({
+            field: issue.path.join('.'),
+            message: issue.message,
+            code: issue.code,
+        }));
+        logger_1.logger.warn({ requestId, details }, 'Zod validation error');
+        res.status(400).json({
+            success: false,
+            error: {
+                code: 'VALIDATION_ERROR',
+                message: 'Validation failed',
+                details: { details },
                 requestId,
             },
         });

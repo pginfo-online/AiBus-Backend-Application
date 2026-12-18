@@ -85,7 +85,7 @@ class ResendEmailService {
         }
         throw lastError || new Error('Failed to send email via Resend');
     }
-    async sendBookingConfirmationEmail(bookingId, overrideRecipient) {
+    async sendBookingConfirmationEmail(bookingId, overrideRecipient, options) {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await prisma.booking.findUnique({
             where: { id: bookingId },
@@ -103,18 +103,20 @@ class ResendEmailService {
         if (!isDeliverableEmail(recipient)) {
             return { sent: false, skipped: true };
         }
-        // Idempotency: ensure we do not send duplicate confirmation emails for the same booking
-        const alreadySent = await prisma.notification.findFirst({
-            where: {
-                bookingId: booking.id,
-                channel: client_1.NotificationChannel.EMAIL,
-                type: client_1.NotificationType.BOOKING_CONFIRMATION,
-                status: client_1.NotificationStatus.SENT,
-            },
-        });
-        if (alreadySent) {
-            emailLogger.info({ bookingId }, 'Confirmation email already sent (idempotent)');
-            return { sent: true, skipped: true };
+        // Idempotency: ensure we do not send duplicate confirmation emails for the same booking unless forced
+        if (!options?.force) {
+            const alreadySent = await prisma.notification.findFirst({
+                where: {
+                    bookingId: booking.id,
+                    channel: client_1.NotificationChannel.EMAIL,
+                    type: client_1.NotificationType.BOOKING_CONFIRMATION,
+                    status: client_1.NotificationStatus.SENT,
+                },
+            });
+            if (alreadySent) {
+                emailLogger.info({ bookingId }, 'Confirmation email already sent (idempotent)');
+                return { sent: true, skipped: true };
+            }
         }
         const ticketNo = booking.providerTicketNo || booking.ticket?.ticketNumber || booking.bookingNumber;
         const pnrNo = booking.providerPnrNo || booking.ticket?.pnrNumber || booking.bookingNumber;

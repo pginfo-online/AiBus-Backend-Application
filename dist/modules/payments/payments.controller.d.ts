@@ -4,6 +4,7 @@ export declare class PaymentsController {
     constructor();
     createPaymentIntent: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     payWithWallet: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    resumePayment: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     verifyPayment: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     handleRazorpayWebhook: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     handleRedirect: (req: Request, res: Response, next: NextFunction) => Promise<void>;

@@ -1,5 +1,8 @@
 import { PassengerInput } from "./users.validation";
 export declare class PassengersService {
+    remove(userId: string, id: string): Promise<{
+        id: string;
+    }>;
     list(userId: string): Promise<{
         name: string;
         userId: string;

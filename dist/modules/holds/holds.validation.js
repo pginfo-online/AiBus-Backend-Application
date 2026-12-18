@@ -3,6 +3,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.holdSeatsSchema = exports.passengerHoldSchema = void 0;
 const zod_1 = require("zod");
 const indianStates_1 = require("../users/indianStates");
+const validPersonName = zod_1.z
+    .string()
+    .trim()
+    .min(2, "Name must be at least 2 characters")
+    .max(100)
+    .refine((v) => /^\p{L}[\p{L}\p{M} .'’\-]*$/u.test(v) &&
+    (v.match(/\p{L}/gu)?.length ?? 0) >= 2, "Name must contain letters only (no numbers or symbols)");
 exports.passengerHoldSchema = zod_1.z.object({
     seatNo: zod_1.z.string().min(1, "seatNo is required"),
     seatTypeId: zod_1.z.coerce.number().int().nonnegative().default(1),
@@ -18,7 +25,7 @@ exports.passengerHoldSchema = zod_1.z.object({
         return upper;
     }, zod_1.z.enum(["M", "F"])),
     age: zod_1.z.coerce.number().int().min(1).max(120),
-    name: zod_1.z.string().trim().min(2, "Passenger name is required").max(100),
+    name: validPersonName,
     isAcSeat: zod_1.z.boolean().default(false),
 });
 exports.holdSeatsSchema = zod_1.z.object({
@@ -36,7 +43,7 @@ exports.holdSeatsSchema = zod_1.z.object({
     pickupId: zod_1.z.coerce.string().min(1).default("1"),
     dropoffId: zod_1.z.coerce.string().min(1).default("1"),
     contactInfo: zod_1.z.object({
-        customerName: zod_1.z.string().trim().min(1).default("Traveller"),
+        customerName: validPersonName.default("Traveller"),
         email: zod_1.z.string().trim().email().max(254),
         phone: zod_1.z.string().trim().min(1).default("9876543210"),
         mobile: zod_1.z.string().trim().min(1).default("9876543210"),

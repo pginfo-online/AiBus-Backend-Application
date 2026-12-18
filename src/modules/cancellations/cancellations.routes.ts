@@ -2,30 +2,35 @@ import { Router } from "express";
 import { CancellationsController } from "./cancellations.controller";
 import {
   authenticate,
+  authorize,
   optionalAuth,
   validate,
 } from "../../app/middleware";
+import { UserRole } from "../../shared/constants";
 import { bulkCancelSchema, cancelBookingSchema } from "../bookings/bookings.validation";
 
 const cancellationsRouter = Router();
 const controller = new CancellationsController();
 
-// 1. Direct Mantis GDS endpoints (pass-through / diagnostics)
+// 1. Direct Mantis GDS endpoints (admin diagnostics only)
 cancellationsRouter.get(
   "/iscancellable",
-  optionalAuth,
+  authenticate,
+  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   controller.checkDirectCancellability,
 );
 
 cancellationsRouter.post(
   "/cancelseats",
-  optionalAuth,
+  authenticate,
+  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   controller.cancelDirectSeats,
 );
 
 cancellationsRouter.get(
   "/agent-balance",
-  optionalAuth,
+  authenticate,
+  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   controller.getAgentBalance,
 );
 

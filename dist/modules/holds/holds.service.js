@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HoldsService = void 0;
+const access_1 = require("./access");
 const node_crypto_1 = require("node:crypto");
 const uuid_1 = require("uuid");
 const env_1 = require("../../config/env");
@@ -81,14 +82,7 @@ class HoldsService {
                         return String(seat) === String(p.seatNo);
                     }));
                     if (conflict) {
-                        const context = existingDbHold.passengerContext;
-                        const isSameUser = (userId && existingDbHold.userId === userId) || (!userId && !existingDbHold.userId);
-                        const isSameSeats = heldSeats.length === input.passengers.length &&
-                            input.passengers.every((p) => heldSeats.some((hs) => {
-                                const s = typeof hs === 'string' ? hs : (hs.SeatNo || hs.seatNo);
-                                return String(s).trim().toUpperCase() === String(p.seatNo).trim().toUpperCase();
-                            }));
-                        if (isSameUser && isSameSeats) {
+                        if ((0, access_1.mayReuseHold)(existingDbHold.userId, userId, existingDbHold.passengerContext, requestHash)) {
                             return {
                                 id: existingDbHold.id,
                                 holdId: existingDbHold.providerHoldId,

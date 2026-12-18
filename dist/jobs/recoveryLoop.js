@@ -40,6 +40,8 @@ async function recoverTransactions() {
         where: {
             destination: "ORIGINAL_PAYMENT_METHOD",
             status: { in: ["PENDING", "PROCESSING", "FAILED"] },
+            retryCount: { lt: 10 },
+            payment: { gateway: "RAZORPAY" },
             updatedAt: { lt: cutoff },
         },
         orderBy: { updatedAt: "asc" },
@@ -63,13 +65,29 @@ async function recoverTransactions() {
         take: 20,
     });
     const tickets = await db.booking.findMany({
-        where: { status: "CONFIRMED", ticketEnrichedAt: null },
+        where: {
+            status: "CONFIRMED",
+            ticketEnrichedAt: null,
+            createdAt: { gt: new Date(Date.now() - 7 * 86400000) },
+            updatedAt: { lt: cutoff },
+        },
         orderBy: { updatedAt: "asc" },
         take: 10,
         select: { id: true },
     });
     const tasks = [
-        ...tickets.map((ticket) => () => tickets_service_1.TicketsService.getInstance().refreshProviderDetails(ticket.id)),
+        ...tickets.map((ticket) => async () => {
+            try {
+                await tickets_service_1.TicketsService.getInstance().refreshProviderDetails(ticket.id);
+            }
+            catch (err) {
+                await db.booking.updateMany({
+                    where: { id: ticket.id, ticketEnrichedAt: null },
+                    data: { updatedAt: new Date() },
+                });
+                throw err;
+            }
+        }),
         ...expired.map((hold) => async () => {
             if (hold.bookingId)
                 await (0, expireCheckout_1.expireUnpaidCheckout)(hold.bookingId);

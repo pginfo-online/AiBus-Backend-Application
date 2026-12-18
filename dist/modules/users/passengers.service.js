@@ -5,6 +5,12 @@ const database_1 = require("../../infrastructure/database");
 const errors_1 = require("../../shared/errors");
 const node_crypto_1 = require("node:crypto");
 class PassengersService {
+    async remove(userId, id) {
+        const result = await (0, database_1.getPrismaClient)().savedPassenger.deleteMany({ where: { id, userId } });
+        if (!result.count)
+            throw new errors_1.NotFoundError("Passenger");
+        return { id };
+    }
     async list(userId) {
         return (0, database_1.getPrismaClient)().savedPassenger.findMany({
             where: { userId },

@@ -235,5 +235,10 @@ export declare class TicketsService {
         buffer: Buffer<ArrayBufferLike>;
         fileName: string;
     }>;
+    resendTicketEmail(identifier: string, userId?: string, overrideEmail?: string): Promise<{
+        sent: boolean;
+        skipped: boolean;
+        recipient: string;
+    }>;
 }
 //# sourceMappingURL=tickets.service.d.ts.map

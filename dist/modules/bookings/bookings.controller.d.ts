@@ -7,5 +7,6 @@ export declare class BookingsController {
     getBooking: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     getUserBookings: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     checkBookingStatus: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    lookupBooking: (req: Request, res: Response, next: NextFunction) => Promise<void>;
 }
 //# sourceMappingURL=bookings.controller.d.ts.map

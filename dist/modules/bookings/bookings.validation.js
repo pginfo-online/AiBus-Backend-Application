@@ -30,6 +30,7 @@ exports.createBookingSchema = zod_1.z.object({
     cancellationPolicy: zod_1.z.any().optional(),
     pickupSnapshot: zod_1.z.any().optional(),
     dropoffSnapshot: zod_1.z.any().optional(),
+    expectedPayable: zod_1.z.number().finite().nonnegative().optional(),
     couponCode: zod_1.z.string().trim().optional().nullable(),
     useWallet: zod_1.z.boolean().optional().default(false),
 });
