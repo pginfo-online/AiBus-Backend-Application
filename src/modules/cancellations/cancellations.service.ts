@@ -37,46 +37,31 @@ export class CancellationsService {
     if (!booking) {
       throw new NotFoundError("Booking");
     }
-    // If the booking is tied to an account and a user ID is passed, enforce ownership
-    if (booking.userId && userId && booking.userId !== userId) {
+    if (booking.userId) {
+      if (!userId || booking.userId !== userId) {
+        throw new NotFoundError("Booking");
+      }
+    } else if (!isUuid) {
       throw new NotFoundError("Booking");
-    }
-    // If booking was created without an account (guest booking) and a user is now logged in,
-    // link it to this user
-    if (!booking.userId && userId) {
-      await getPrismaClient()
-        .booking.update({
-          where: { id: booking.id },
-          data: { userId },
-        })
-        .catch(() => {});
-      booking.userId = userId;
     }
     return booking;
   }
-  private selected(
+  private activeSeats(
     booking: Awaited<ReturnType<CancellationsService["owned"]>>,
-    requested?: string[],
   ) {
     const active = booking.seats
       .filter((s) => !s.cancelledAt)
-      .map((s) => s.seatNo);
-    const selected = requested?.length
-      ? requested.map((s) => s.trim()).sort()
-      : active.sort();
-    if (
-      !selected.length ||
-      new Set(selected).size !== selected.length ||
-      selected.some((s) => !active.includes(s))
-    )
+      .map((s) => s.seatNo)
+      .sort();
+    if (!active.length) {
       throw new ValidationError(
-        "Select active seats belonging to this booking",
+        "No active seats remain on this booking for cancellation",
       );
-    return selected;
+    }
+    return active;
   }
   async checkCancellability(
     identifier: string,
-    seats?: string[],
     userId?: string,
   ) {
     const booking = await this.owned(identifier, userId);
@@ -91,10 +76,10 @@ export class CancellationsService {
       throw new ValidationError(
         "This booking is not eligible for cancellation",
       );
-    const selected = this.selected(booking, seats);
+    const seats = this.activeSeats(booking);
     const quote = await this.provider.isCancellable(
       ticketNo,
-      selected.join(","),
+      seats.join(","),
       pnrNo,
     );
     const grossTotal = booking.seats.reduce(
@@ -102,7 +87,7 @@ export class CancellationsService {
       0,
     );
     const selectedGross = booking.seats
-      .filter((s) => selected.includes(s.seatNo))
+      .filter((s) => seats.includes(s.seatNo))
       .reduce((sum, s) => sum + Number(s.fareTotal), 0);
     const refundAmount = cancellationRefund({
       grossTotal,
@@ -117,14 +102,13 @@ export class CancellationsService {
       CancellationCharge: quote.ChargeAmt ?? quote.CancellationCharge,
       bookingId: booking.id,
       bookingNumber: booking.bookingNumber,
-      seatNos: selected.join(","),
+      seatNos: seats.join(","),
       ticketNo,
       pnrNo,
     };
   }
   async cancelSeats(
     identifier: string,
-    seats: string[],
     reason?: string,
     userId?: string,
     refundToWallet = false,
@@ -137,13 +121,11 @@ export class CancellationsService {
     );
     if (outstanding) return this.result(outstanding.id);
     const previous = booking.cancellations.find(
-      (c) =>
-        c.status === "COMPLETED" &&
-        seats.length &&
-        c.seatNos.length === seats.length &&
-        seats.every((s) => c.seatNos.includes(s)),
+      (c) => c.status === "COMPLETED",
     );
-    if (previous) return this.result(previous.id);
+    if (previous && booking.status === "CANCELLED") {
+      return this.result(previous.id);
+    }
 
     const ticketNo = booking.providerTicketNo || booking.ticket?.ticketNumber;
     const pnrNo = booking.providerPnrNo || booking.ticket?.pnrNumber;
@@ -156,16 +138,16 @@ export class CancellationsService {
       throw new ValidationError(
         "This booking is not eligible for cancellation",
       );
-    const selected = this.selected(booking, seats);
+    const seats = this.activeSeats(booking);
     const quote = await this.provider.isCancellable(
       ticketNo,
-      selected.join(","),
+      seats.join(","),
       pnrNo,
     );
     if (!quote.IsCancellable)
       throw new ValidationError(quote.Message || "The operator declined cancellation");
     const key = createHash("sha256")
-      .update(`${booking.id}:${ticketNo}:${selected.join(",")}`)
+      .update(`${booking.id}:${ticketNo}:${seats.join(",")}`)
       .digest("hex");
     const operation = await prisma.$transaction(async (tx) => {
       const claimed = await tx.booking.updateMany({
@@ -185,7 +167,7 @@ export class CancellationsService {
           bookingId: booking.id,
           userId,
           status: "REQUESTED",
-          seatNos: selected,
+          seatNos: seats,
           reason,
           refundToWallet,
           idempotencyKey: key,
@@ -205,7 +187,7 @@ export class CancellationsService {
       const response = await this.provider.cancelSeats({
         TicketNo: ticketNo,
         PNR: pnrNo,
-        SeatNos: selected.join(","),
+        SeatNos: seats.join(","),
       });
       await prisma.cancellation.update({
         where: { id: operation.id },
@@ -271,13 +253,6 @@ export class CancellationsService {
           commissionSnapshot: true,
         },
       });
-      const remaining = booking.seats.filter(
-        (s) => !s.cancelledAt && !pending.seatNos.includes(s.seatNo),
-      );
-      if (remaining.length && (!response.NewTicketNo || !response.NewPNRNo))
-        throw new ValidationError(
-          "Replacement ticket identifiers are required for partial cancellation",
-        );
       const grossTotal = booking.seats.reduce(
         (sum, s) => sum + Number(s.fareTotal),
         0,
@@ -313,7 +288,6 @@ export class CancellationsService {
       await tx.bookingSeat.updateMany({
         where: {
           bookingId: booking.id,
-          seatNo: { in: pending.seatNos },
           cancelledAt: null,
         },
         data: { cancelledAt: new Date() },
@@ -321,30 +295,15 @@ export class CancellationsService {
       await tx.booking.update({
         where: { id: booking.id },
         data: {
-          status: remaining.length ? "CONFIRMED" : "CANCELLED",
-          cancelledAt: remaining.length ? null : new Date(),
+          status: "CANCELLED",
+          cancelledAt: new Date(),
           version: { increment: 1 },
-          ...(remaining.length
-            ? {
-                providerTicketNo: response.NewTicketNo,
-                providerPnrNo: response.NewPNRNo,
-                providerHoldId: response.NewHoldId
-                  ? String(response.NewHoldId)
-                  : booking.providerHoldId,
-              }
-            : {}),
         },
       });
       if (booking.ticket)
         await tx.ticket.update({
           where: { bookingId: booking.id },
-          data: remaining.length
-            ? {
-                ticketNumber: response.NewTicketNo,
-                pnrNumber: response.NewPNRNo,
-                status: "ISSUED",
-              }
-            : { status: "CANCELLED" },
+          data: { status: "CANCELLED" },
         });
       const payment = (booking.paidPaymentId ? booking.payments.find((p) => p.id === booking.paidPaymentId) : undefined)
         || booking.payments.find((p) => ['SUCCESS','PARTIALLY_REFUNDED'].includes(p.status));
@@ -490,7 +449,7 @@ export class CancellationsService {
   }
 
   async bulkCheckCancellability(
-    items: Array<{ bookingId: string; seatNos?: string[] }>,
+    items: Array<{ bookingId: string }>,
     userId: string,
   ) {
     const results = [];
@@ -502,7 +461,6 @@ export class CancellationsService {
       try {
         const quote = await this.checkCancellability(
           item.bookingId,
-          item.seatNos,
           userId,
         );
         const refundAmount = Number(quote.RefundAmount || 0);
@@ -544,7 +502,7 @@ export class CancellationsService {
   }
 
   async bulkCancelSeats(
-    items: Array<{ bookingId: string; seatNos?: string[] }>,
+    items: Array<{ bookingId: string }>,
     reason: string | undefined,
     userId: string,
     refundToWallet = false,
@@ -559,7 +517,6 @@ export class CancellationsService {
       try {
         const res = await this.cancelSeats(
           item.bookingId,
-          item.seatNos || [],
           reason || "Bulk cancellation requested by customer",
           userId,
           refundToWallet,

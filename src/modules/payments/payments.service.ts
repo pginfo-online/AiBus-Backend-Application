@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from "uuid";
 import { env } from "../../config/env";
 import { getPrismaClient } from "../../infrastructure/database";
 import { BookingsService } from "../bookings/bookings.service";
+import { emitBookingStatus } from "../bookings/bookingEvents";
 import { TicketsService } from "../tickets/tickets.service";
 import {
   NotFoundError,
@@ -256,11 +257,35 @@ export class PaymentsService {
     };
   }
 
+  // A late failed attempt must not fail a replacement order or a captured booking.
+  private async recordFailure(payment: { id: string; bookingId: string }, webhook = false) {
+    return getPrismaClient().$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${payment.bookingId}::uuid FOR UPDATE`;
+      const changed = await tx.payment.updateMany({
+        where: { id: payment.id, status: { in: [PaymentStatus.PENDING, PaymentStatus.PROCESSING] } },
+        data: { status: PaymentStatus.FAILED, ...(webhook && { webhookVerified: true }) },
+      });
+      if (!changed.count) return false;
+      const booking = await tx.booking.updateMany({
+        where: {
+          id: payment.bookingId, status: BookingStatus.PAYMENT_PENDING,
+          payments: { none: { id: { not: payment.id }, status: { in: [
+            PaymentStatus.PENDING, PaymentStatus.PROCESSING, PaymentStatus.SUCCESS,
+          ] } } },
+        },
+        data: { status: BookingStatus.PAYMENT_FAILED },
+      });
+      return booking.count > 0;
+    });
+  }
+
   public async verifyPayment(
     input: VerifyPaymentInput,
     userId?: string,
     fromWebhook = false,
+    options?: { source?: "client" | "webhook" | "recovery" },
   ) {
+    const isWebhookSource = options?.source ? options.source === "webhook" : fromWebhook;
     const prisma = getPrismaClient();
     const payment = await prisma.payment.findUnique({
       where: { merchantTxnId: input.merchantTxnId },
@@ -269,6 +294,7 @@ export class PaymentsService {
     if (
       !payment ||
       payment.bookingId !== input.bookingId ||
+      (input.gatewayOrderId !== undefined && input.gatewayOrderId !== payment.gatewayOrderId) ||
       (!fromWebhook &&
         (payment.booking.userId
           ? payment.booking.userId !== userId
@@ -290,7 +316,8 @@ export class PaymentsService {
             merchantTxnId: payment.merchantTxnId,
             gatewayOrderId: payment.gatewayOrderId ?? undefined,
             gatewayPaymentId:
-              input.gatewayPaymentId || payment.gatewayPaymentId || undefined,
+              input.gatewayPaymentId ||
+              (payment.status === PaymentStatus.FAILED ? undefined : payment.gatewayPaymentId || undefined),
             gatewaySignature: input.gatewaySignature,
           },
         );
@@ -307,6 +334,7 @@ export class PaymentsService {
           Math.round(Number(payment.amount) * 100) &&
         verified.gatewayPaymentId
       ) {
+        const createdRefundKeys: string[] = [];
         await prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${payment.bookingId}::uuid FOR UPDATE`;
           // Persist capture even if a hold has expired. A captured payment must never disappear.
@@ -325,13 +353,18 @@ export class PaymentsService {
               status: PaymentStatus.SUCCESS,
               gatewayPaymentId: verified.gatewayPaymentId,
               gatewaySignature: input.gatewaySignature,
-              webhookVerified: fromWebhook || payment.webhookVerified,
+              webhookVerified: isWebhookSource || payment.webhookVerified,
             },
           });
           const currentBooking = await tx.booking.findUniqueOrThrow({
             where: { id: payment.bookingId },
           });
-          if (currentBooking.status === BookingStatus.HOLD_EXPIRED) {
+          if (
+            currentBooking.status === BookingStatus.HOLD_EXPIRED ||
+            currentBooking.status === BookingStatus.CANCELLED ||
+            currentBooking.status === BookingStatus.BOOKING_FAILED
+          ) {
+            const key = `late-capture:${payment.id}`;
             await tx.refund.createMany({
               data: [
                 {
@@ -341,16 +374,19 @@ export class PaymentsService {
                   amount: payment.amount,
                   status: "PENDING",
                   destination: "ORIGINAL_PAYMENT_METHOD",
-                  idempotencyKey: `late-capture:${payment.id}`,
-                  reason: "Payment captured after checkout expired",
+                  idempotencyKey: key,
+                  reason: "Payment captured after checkout expired or closed",
                 },
               ],
               skipDuplicates: true,
             });
-            await tx.booking.update({
-              where: { id: payment.bookingId },
-              data: { status: BookingStatus.BOOKING_FAILED },
-            });
+            createdRefundKeys.push(key);
+            if (currentBooking.status === BookingStatus.HOLD_EXPIRED) {
+              await tx.booking.update({
+                where: { id: payment.bookingId },
+                data: { status: BookingStatus.BOOKING_FAILED },
+              });
+            }
           }
           const otherCapture = currentBooking.paidPaymentId ? currentBooking.paidPaymentId !== payment.id : await tx.payment.findFirst({
             where: {
@@ -366,7 +402,13 @@ export class PaymentsService {
               },
             },
           });
-          if (otherCapture && currentBooking.status !== BookingStatus.HOLD_EXPIRED)
+          if (
+            otherCapture &&
+            currentBooking.status !== BookingStatus.HOLD_EXPIRED &&
+            currentBooking.status !== BookingStatus.CANCELLED &&
+            currentBooking.status !== BookingStatus.BOOKING_FAILED
+          ) {
+            const key = `duplicate-capture:${payment.id}`;
             await tx.refund.createMany({
               data: [
                 {
@@ -376,12 +418,14 @@ export class PaymentsService {
                   amount: payment.amount,
                   status: "PENDING",
                   destination: "ORIGINAL_PAYMENT_METHOD",
-                  idempotencyKey: `duplicate-capture:${payment.id}`,
+                  idempotencyKey: key,
                   reason: "Duplicate captured payment",
                 },
               ],
               skipDuplicates: true,
             });
+            createdRefundKeys.push(key);
+          }
           await tx.booking.updateMany({
             where: {
               id: payment.bookingId,
@@ -400,18 +444,26 @@ export class PaymentsService {
             },
           });
         });
+        if (createdRefundKeys.length > 0 && typeof prisma.refund?.findMany === "function") {
+          const pendingRefunds = await prisma.refund.findMany({
+            where: { idempotencyKey: { in: createdRefundKeys }, status: "PENDING" },
+            select: { id: true },
+          });
+          for (const r of pendingRefunds) {
+            await addJob(
+              QueueName.REFUND_PROCESSING,
+              "process-refund",
+              { refundId: r.id },
+              {
+                jobId: `refund-${r.id}`,
+                attempts: 8,
+                backoff: { type: "exponential", delay: 30000 },
+              },
+            ).catch(() => {});
+          }
+        }
       } else if (verified.status === "FAILED") {
-        await prisma.payment.updateMany({
-          where: { id: payment.id, status: PaymentStatus.PENDING },
-          data: { status: PaymentStatus.FAILED },
-        });
-        await prisma.booking.updateMany({
-          where: {
-            id: payment.bookingId,
-            status: BookingStatus.PAYMENT_PENDING,
-          },
-          data: { status: BookingStatus.PAYMENT_FAILED },
-        });
+        await this.recordFailure(payment);
       }
       currentPayment = await prisma.payment.findUniqueOrThrow({
         where: { id: payment.id },
@@ -428,8 +480,13 @@ export class PaymentsService {
         booking.status,
       )
     ) {
+      emitBookingStatus({
+        bookingId: booking.id,
+        status: booking.status,
+        paymentStatus: currentPayment.status,
+      });
       // Database state is the durable work source. The recovery scanner repairs a lost enqueue.
-      await addJob(
+      const queued = await addJob(
         QueueName.BOOKING_RECONCILIATION,
         "complete-paid-booking",
         { bookingId: booking.id, providerHoldId: booking.providerHoldId },
@@ -439,6 +496,29 @@ export class PaymentsService {
           backoff: { type: "exponential", delay: 5000 },
         },
       );
+      if (!queued && booking.status === "PAYMENT_SUCCESS" && booking.providerHoldId && process.env.NODE_ENV !== "test") {
+        // Fast-path async confirmation when Redis/BullMQ is unavailable so users don't wait for recovery loop.
+        setImmediate(() => {
+          void this.bookingsService.confirmBooking(booking.id).catch((err) => {
+            paymentLogger.warn(
+              { err, bookingId: booking.id },
+              "Fast-path async booking confirmation deferred to recovery scanner",
+            );
+          });
+        });
+      }
+    } else if (currentPayment.status === PaymentStatus.FAILED || booking.status === BookingStatus.PAYMENT_FAILED) {
+      emitBookingStatus({
+        bookingId: booking.id,
+        status: booking.status,
+        paymentStatus: currentPayment.status,
+      });
+    } else if (booking.status === BookingStatus.BOOKING_FAILED) {
+      emitBookingStatus({
+        bookingId: booking.id,
+        status: booking.status,
+        paymentStatus: currentPayment.status,
+      });
     }
     return {
       status: paymentOutcome(booking.status, currentPayment.status),
@@ -472,7 +552,7 @@ export class PaymentsService {
     }
 
     const event = razorpayAdapter.parseWebhookPayload(rawBody);
-    if (event.status !== "SUCCESS" || !event.gatewayOrderId) {
+    if (!event.gatewayOrderId || (event.status !== "SUCCESS" && event.status !== "FAILED")) {
       return { status: "IGNORED" };
     }
     const header = headers["x-razorpay-event-id"];
@@ -490,6 +570,7 @@ export class PaymentsService {
           payload: {
             orderId: event.gatewayOrderId,
             paymentId: event.gatewayPaymentId,
+            status: event.status,
           },
         },
       ],
@@ -503,6 +584,24 @@ export class PaymentsService {
     const payment = await prisma.payment.findFirst({
       where: { gateway: "RAZORPAY", gatewayOrderId: event.gatewayOrderId },
     });
+
+    if (event.status === "FAILED") {
+      if (payment) {
+        const changed = await this.recordFailure(payment, true);
+        if (changed) emitBookingStatus({
+          bookingId: payment.bookingId,
+          status: BookingStatus.PAYMENT_FAILED,
+          paymentStatus: PaymentStatus.FAILED,
+          reason: "Payment failed at Razorpay",
+        });
+      }
+      await prisma.webhookEvent.update({
+        where: { id: receipt.id },
+        data: { processed: true, processedAt: new Date() },
+      });
+      return { status: "OK" };
+    }
+
     if (payment) {
       const result = await this.verifyPayment(
         {
@@ -512,6 +611,7 @@ export class PaymentsService {
         },
         undefined,
         true,
+        { source: "webhook" },
       );
       if (result.status === "PENDING")
         throw new Error("Captured payment reconciliation is pending");
@@ -763,12 +863,19 @@ export class PaymentsService {
       include: { booking: true },
     });
 
-    const redirectBase = paymentRedirect(customRedirectUrl);
-    const sep = redirectBase.includes("?") ? "&" : "?";
-
     if (!payment || payment.gateway !== "RAZORPAY") {
       throw new NotFoundError("Razorpay payment not found");
     }
+
+    const redirectBase = paymentRedirect(customRedirectUrl);
+    const safeRedirectJson = JSON.stringify(redirectBase).replace(/</g, "\\u003c");
+    const safeBookingIdJson = JSON.stringify(payment.bookingId).replace(/</g, "\\u003c");
+    const safeTxnIdJson = JSON.stringify(merchantTxnId).replace(/</g, "\\u003c");
+    const sep = redirectBase.includes("?") ? "&" : "?";
+    const safeHref = `${redirectBase}${sep}status=SUCCESS&merchantTxnId=${encodeURIComponent(merchantTxnId)}&bookingId=${encodeURIComponent(payment.bookingId)}`
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;");
 
     if (payment.status === PaymentStatus.SUCCESS) {
       return `<!DOCTYPE html>
@@ -778,9 +885,9 @@ export class PaymentsService {
 </head>
 <body>
   <h2 style="color:#10B981;">Payment recorded</h2>
-  <p>Checking operator confirmation for booking #${payment.booking.bookingNumber}.</p>
-  <script>setTimeout(function(){ window.location.href = "${redirectBase}${sep}status=SUCCESS&merchantTxnId=${merchantTxnId}&bookingId=${payment.bookingId}"; }, 1000);</script>
-  <a href="${redirectBase}${sep}status=SUCCESS&merchantTxnId=${merchantTxnId}&bookingId=${payment.bookingId}" style="display:inline-block;margin-top:20px;padding:12px 24px;background:#013C9A;color:#fff;text-decoration:none;border-radius:8px;">View booking status</a>
+  <p>Checking operator confirmation for booking #${String(payment.booking.bookingNumber).replace(/[<>&"]/g, "")}.</p>
+  <script>setTimeout(function(){ var b = ${safeRedirectJson}; var s = b.indexOf('?') >= 0 ? '&' : '?'; window.location.href = b + s + "status=SUCCESS&merchantTxnId=" + encodeURIComponent(${safeTxnIdJson}) + "&bookingId=" + encodeURIComponent(${safeBookingIdJson}); }, 1000);</script>
+  <a href="${safeHref}" style="display:inline-block;margin-top:20px;padding:12px 24px;background:#013C9A;color:#fff;text-decoration:none;border-radius:8px;">View booking status</a>
 </body>
 </html>`;
     }
@@ -893,10 +1000,10 @@ export class PaymentsService {
 
   <script>
     var options = ${JSON.stringify(publicSdkPayload).replace(/</g, "\\u003c")};
-    var redirectBase = "${redirectBase}";
+    var redirectBase = ${safeRedirectJson};
     var sep = redirectBase.indexOf('?') >= 0 ? '&' : '?';
-    var bookingId = "${payment.bookingId}";
-    var merchantTxnId = "${merchantTxnId}";
+    var bookingId = ${safeBookingIdJson};
+    var merchantTxnId = ${safeTxnIdJson};
 
     options.handler = function(response) {
       document.getElementById('spinner').style.display = 'block';

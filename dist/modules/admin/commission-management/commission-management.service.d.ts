@@ -7,8 +7,8 @@ export declare class CommissionManagementService {
     listRules(query: ListCommissionRulesQuery): Promise<{
         rules: ({
             agent: {
-                id: string;
                 email: string;
+                id: string;
                 businessName: string;
             } | null;
         } & {

@@ -15,6 +15,13 @@ export declare class RazorpayAdapter implements IPaymentGateway {
      * Supports both cryptographic HMAC SHA256 signature verification and API fetch
      */
     verifyPayment(params: VerifyPaymentParams): Promise<PaymentVerificationResult>;
+    fetchOrder(orderId: string): Promise<{
+        id: string;
+        receipt?: string;
+        notes?: Record<string, string>;
+        amount?: number;
+        status?: string;
+    } | null>;
     /**
      * Process Refund via Razorpay API
      */

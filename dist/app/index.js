@@ -48,7 +48,7 @@ function createApp() {
         .filter(Boolean);
     app.use((0, cors_1.default)({
         origin: (origin, callback) => {
-            if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+            if (!origin || allowedOrigins.includes(origin)) {
                 callback(null, true);
             }
             else {

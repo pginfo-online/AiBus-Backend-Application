@@ -173,8 +173,18 @@ export class AuthService {
       throw new AuthenticationError('Refresh token not found');
     }
 
-    // 3. Check for reuse attack: if token was already revoked, invalidate entire family!
+    // 3. Check for reuse attack: if token was already revoked, check short cluster grace window first
     if (tokenRecord.revokedAt) {
+      if (isRedisAvailable()) {
+        try {
+          const graceRaw = await getRedisClient().get(`refresh:grace:${tokenHash}`);
+          if (graceRaw) {
+            return JSON.parse(graceRaw) as AuthTokens;
+          }
+        } catch {
+          // Fall through to strict reuse handling
+        }
+      }
       await prisma.refreshToken.updateMany({
         where: { familyId: tokenRecord.familyId },
         data: { revokedAt: new Date() },
@@ -200,8 +210,16 @@ export class AuthService {
       throw new AuthenticationError('Refresh token already used. Please log in again.');
     }
 
-    // 6. Generate next token in the same token family
-    return this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress);
+    // 6. Generate next token in the same token family and cache briefly for multi-worker concurrency
+    const nextTokens = await this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress);
+    if (isRedisAvailable()) {
+      try {
+        await getRedisClient().set(`refresh:grace:${tokenHash}`, JSON.stringify(nextTokens), 'EX', 5);
+      } catch {
+        // Non-fatal
+      }
+    }
+    return nextTokens;
   }
 
   public async logout(rawRefreshToken: string): Promise<void> {
@@ -362,10 +380,44 @@ export class AuthService {
   }
 
   private async incrementOtpAttempts(phone: string, currentRecord: StoredOtpData): Promise<number> {
+    if (isRedisAvailable()) {
+      try {
+        const redis = getRedisClient();
+        const key = `otp:${phone}`;
+        const lua = `
+          local raw = redis.call("GET", KEYS[1])
+          if not raw then return -1 end
+          local rec = cjson.decode(raw)
+          local attempts = (rec.attempts or 0) + 1
+          rec.attempts = attempts
+          local ttl = redis.call("TTL", KEYS[1])
+          if attempts >= 5 then
+            redis.call("DEL", KEYS[1])
+          elseif ttl > 0 then
+            redis.call("SET", KEYS[1], cjson.encode(rec), "EX", ttl)
+          else
+            redis.call("SET", KEYS[1], cjson.encode(rec), "EX", tonumber(ARGV[1]))
+          end
+          return attempts
+        `;
+        const ttlFallback = Math.max(1, Math.floor((currentRecord.expiresAt - Date.now()) / 1000));
+        const res = Number(await redis.eval(lua, 1, key, String(ttlFallback)));
+        if (res >= 0) return res;
+        return 5;
+      } catch (error) {
+        if (isProduction) {
+          throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
+        }
+      }
+    }
+    if (isProduction) throw this.otpStorageUnavailable();
     const updatedAttempts = currentRecord.attempts + 1;
     currentRecord.attempts = updatedAttempts;
-    const ttlSeconds = Math.max(1, Math.floor((currentRecord.expiresAt - Date.now()) / 1000));
-    await this.saveOtpRecord(phone, currentRecord, ttlSeconds);
+    if (updatedAttempts >= 5) {
+      this.memoryOtpStore.delete(phone);
+    } else {
+      this.memoryOtpStore.set(phone, currentRecord);
+    }
     return updatedAttempts;
   }
 
@@ -385,13 +437,20 @@ export class AuthService {
     this.requireSharedOtpStorage();
     const cleanPhone = input.phone.replace(/\D/g, '').slice(-10);
 
-    // 1. Check Resend Cooldown (e.g. 30 seconds)
+    // 1. Atomically reserve resend cooldown (prevents parallel SMS flooding)
     if (isRedisAvailable()) {
       try {
         const redis = getRedisClient();
-        const inCooldown = await redis.get(`otp:cooldown:${cleanPhone}`);
-        if (inCooldown) {
-          const ttl = await redis.ttl(`otp:cooldown:${cleanPhone}`);
+        const cooldownKey = `otp:cooldown:${cleanPhone}`;
+        const reserved = await redis.set(
+          cooldownKey,
+          '1',
+          'EX',
+          env.OTP_RESEND_COOLDOWN_SECONDS,
+          'NX',
+        );
+        if (reserved !== 'OK') {
+          const ttl = await redis.ttl(cooldownKey);
           throw new AppError({
             code: 'OTP_COOLDOWN',
             message: `Please wait ${ttl > 0 ? ttl : env.OTP_RESEND_COOLDOWN_SECONDS} seconds before requesting a new OTP`,
@@ -414,17 +473,22 @@ export class AuthService {
           statusCode: 429,
         });
       }
+      this.memoryCooldownStore.set(cleanPhone, Date.now() + env.OTP_RESEND_COOLDOWN_SECONDS * 1000);
     }
 
-    // 2. Rate limit: Max 5 OTP requests per hour per phone
+    // 2. Atomic rate limit: Max 5 OTP requests per hour per phone (INCR + EXPIRE in one Lua script)
     if (isRedisAvailable()) {
       try {
         const redis = getRedisClient();
         const hourlyKey = `otp:hourly:${cleanPhone}`;
-        const count = await redis.incr(hourlyKey);
-        if (count === 1) {
-          await redis.expire(hourlyKey, 3600);
-        } else if (count > 5) {
+        const count = Number(
+          await redis.eval(
+            `local c = redis.call("INCR", KEYS[1]); if c == 1 or redis.call("TTL", KEYS[1]) < 0 then redis.call("EXPIRE", KEYS[1], 3600) end; return c`,
+            1,
+            hourlyKey,
+          ),
+        );
+        if (count > 5) {
           throw new AppError({
             code: 'OTP_RATE_LIMIT_EXCEEDED',
             message: 'Maximum OTP requests reached for this hour. Please try again later.',
@@ -470,22 +534,22 @@ export class AuthService {
     // 4. Save to Redis / Fallback Store
     await this.saveOtpRecord(cleanPhone, record, env.OTP_EXPIRY_SECONDS);
 
-    // Set cooldown
-    if (isRedisAvailable()) {
-      try {
-        const redis = getRedisClient();
-        await redis.set(`otp:cooldown:${cleanPhone}`, '1', 'EX', env.OTP_RESEND_COOLDOWN_SECONDS);
-      } catch {}
-    } else {
-      this.memoryCooldownStore.set(cleanPhone, now + env.OTP_RESEND_COOLDOWN_SECONDS * 1000);
-    }
-
     // 5. Dispatch SMS via Dreamz Provider
-    await dreamzSmsProvider.sendOtp({
-      to: cleanPhone,
-      otp,
-      appHash: input.appHash,
-    });
+    try {
+      await dreamzSmsProvider.sendOtp({
+        to: cleanPhone,
+        otp,
+        appHash: input.appHash,
+      });
+    } catch (err) {
+      // Release cooldown if SMS gateway failed so user can retry immediately
+      if (isRedisAvailable()) {
+        await getRedisClient().del(`otp:cooldown:${cleanPhone}`).catch(() => {});
+      } else {
+        this.memoryCooldownStore.delete(cleanPhone);
+      }
+      throw err;
+    }
 
     return {
       phone: cleanPhone,

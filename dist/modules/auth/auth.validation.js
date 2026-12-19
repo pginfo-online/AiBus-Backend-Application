@@ -37,7 +37,11 @@ exports.sendOtpSchema = zod_1.z.object({
         .refine((val) => /^[6-9]\d{9}$/.test(val), {
         message: 'Please enter a valid 10-digit Indian mobile number',
     }),
-    appHash: zod_1.z.string().max(30).optional(),
+    appHash: zod_1.z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9+/=]{11}$/, 'Invalid SMS Retriever appHash')
+        .optional(),
 });
 exports.verifyOtpSchema = zod_1.z.object({
     phone: zod_1.z

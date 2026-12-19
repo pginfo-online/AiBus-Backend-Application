@@ -5,6 +5,7 @@ const express_1 = require("express");
 const users_controller_1 = require("./users.controller");
 const zod_1 = require("zod");
 const validation_1 = require("../../app/middleware/validation");
+const idempotency_1 = require("../../app/middleware/idempotency");
 const users_validation_1 = require("./users.validation");
 const passengers_service_1 = require("./passengers.service");
 const response_1 = require("../../shared/utils/response");
@@ -16,8 +17,8 @@ usersRouter.use(middleware_1.authenticate);
 usersRouter.get("/profile", controller.getProfile);
 usersRouter.patch("/profile", (0, validation_1.validate)({ body: users_validation_1.profileSchema }), controller.updateProfile);
 usersRouter.get("/wallet", controller.getWallet);
-usersRouter.post("/wallet/topup/intent", (0, validation_1.validate)({ body: users_validation_1.walletTopupIntentSchema }), controller.createWalletTopupIntent);
-usersRouter.post("/wallet/topup/verify", (0, validation_1.validate)({ body: users_validation_1.walletTopupVerifySchema }), controller.verifyWalletTopup);
+usersRouter.post("/wallet/topup/intent", (0, idempotency_1.idempotencyMiddleware)(), (0, validation_1.validate)({ body: users_validation_1.walletTopupIntentSchema }), controller.createWalletTopupIntent);
+usersRouter.post("/wallet/topup/verify", (0, idempotency_1.idempotencyMiddleware)(), (0, validation_1.validate)({ body: users_validation_1.walletTopupVerifySchema }), controller.verifyWalletTopup);
 const passengers = new passengers_service_1.PassengersService();
 usersRouter.get("/passengers", (0, validation_1.validate)({ query: zod_1.z.object({}).strict() }), async (req, res, next) => {
     try {

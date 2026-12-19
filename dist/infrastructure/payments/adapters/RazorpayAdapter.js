@@ -77,7 +77,7 @@ class RazorpayAdapter {
             key: keyId,
             amount: amountInPaise,
             currency: params.currency || 'INR',
-            name: env_1.env.APP_NAME || 'AiBus',
+            name: 'AiBus',
             description: `Bus Booking #${params.bookingNumber}`,
             order_id: orderId,
             prefill: {
@@ -91,7 +91,7 @@ class RazorpayAdapter {
                 merchantTxnId,
             },
             theme: {
-                color: '#013C9A', // Primary brand color
+                color: '#CF3544', // Primary brand color
             },
             // Native UPI intent configuration (Android & iOS direct deep-link triggers)
             upi: {
@@ -158,6 +158,17 @@ class RazorpayAdapter {
             paymentMethod: payment.method,
             bankTransactionId: payment.acquirer_data?.bank_transaction_id || payment.acquirer_data?.rrn,
         };
+    }
+    async fetchOrder(orderId) {
+        if (!this.client || !orderId)
+            return null;
+        try {
+            const { data } = await this.client.get(`/orders/${encodeURIComponent(orderId)}`);
+            return data;
+        }
+        catch {
+            return null;
+        }
     }
     /**
      * Process Refund via Razorpay API

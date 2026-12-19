@@ -1,5 +1,6 @@
 import { mayCheckout } from '../holds/access';
 import { HoldsService } from '../holds/holds.service';
+import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { env, isDevelopment } from '../../config/env';
 import { getPrismaClient } from '../../infrastructure/database';
@@ -18,6 +19,7 @@ import { CreateBookingInput, CreateCheckoutSessionInput } from './bookings.valid
 import { BookingStatus, HoldStatus, TicketStatus, AgentStatus } from '@prisma/client';
 import { resolveCommission } from '../../infrastructure/commission';
 import { CouponsService } from '../coupons/coupons.service';
+import { emitBookingStatus } from './bookingEvents';
 
 export class BookingsService {
   private static instance: BookingsService;
@@ -195,14 +197,6 @@ export class BookingsService {
       const currentHold = await tx.seatHold.findUniqueOrThrow({ where: { id: hold.id } });
       if (currentHold.bookingId) {
         const existing = await tx.booking.findUniqueOrThrow({ where: { id: currentHold.bookingId }, include: { seats: true, passengers: true } });
-        if (existing.agentId || existing.userType === 'AGENT') {
-          await tx.booking.update({
-            where: { id: existing.id },
-            data: { agentId: null, userType: 'CUSTOMER' },
-          });
-          existing.agentId = null;
-          existing.userType = 'CUSTOMER';
-        }
         checkCheckoutPreferences(existing);
         return existing;
       }
@@ -368,7 +362,7 @@ export class BookingsService {
     );
 
     return {
-      booking,
+      booking: await this.getBooking(booking.id, userId),
       paymentIntent,
     };
   }
@@ -406,6 +400,8 @@ export class BookingsService {
     });
 
     if (!claim.count) return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true, ticket: true } });
+
+    emitBookingStatus({ bookingId, status: BookingStatus.BOOKING_REQUESTED });
 
     try {
       // Call GDS BookSeats
@@ -505,6 +501,14 @@ export class BookingsService {
         'Booking confirmed successfully'
       );
 
+      emitBookingStatus({
+        bookingId: confirmedBooking.id,
+        status: BookingStatus.CONFIRMED,
+        paymentStatus: 'SUCCESS',
+        ticketNumber: String(bookRes.TicketNo),
+        pnrNumber: String(bookRes.PNRNo),
+      });
+
       return confirmedBooking;
     } catch (err: any) {
       this.bookingLogger.error(
@@ -518,6 +522,7 @@ export class BookingsService {
         data: { status: BookingStatus.BOOKING_UNKNOWN, version: { increment: 1 } },
       });
       if (unknown.count) {
+        emitBookingStatus({ bookingId, status: BookingStatus.BOOKING_UNKNOWN });
         await addJob(
           QueueName.BOOKING_RECONCILIATION,
           'reconcile-unknown-booking',
@@ -540,7 +545,24 @@ export class BookingsService {
           include: {
             seats: true,
             passengers: true,
-            payments: true,
+            payments: {
+              select: {
+                id: true,
+                bookingId: true,
+                merchantTxnId: true,
+                gateway: true,
+                gatewayOrderId: true,
+                gatewayPaymentId: true,
+                paymentMethod: true,
+                amount: true,
+                currency: true,
+                status: true,
+                webhookVerified: true,
+                createdAt: true,
+                updatedAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            },
             ticket: true,
             cancellations: true,
             refunds: true,
@@ -551,7 +573,24 @@ export class BookingsService {
           include: {
             seats: true,
             passengers: true,
-            payments: true,
+            payments: {
+              select: {
+                id: true,
+                bookingId: true,
+                merchantTxnId: true,
+                gateway: true,
+                gatewayOrderId: true,
+                gatewayPaymentId: true,
+                paymentMethod: true,
+                amount: true,
+                currency: true,
+                status: true,
+                webhookVerified: true,
+                createdAt: true,
+                updatedAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            },
             ticket: true,
             cancellations: true,
             refunds: true,
@@ -648,7 +687,7 @@ export class BookingsService {
 
   private generateBookingNumber(): string {
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randomPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+    const randomPart = crypto.randomBytes(4).toString('hex').toUpperCase();
     return `AIB-${datePart}-${randomPart}`;
   }
 }

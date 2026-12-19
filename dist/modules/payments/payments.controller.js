@@ -66,8 +66,11 @@ class PaymentsController {
             const bookingId = (req.query.bookingId || req.body?.bookingId || '');
             const redirectUrlParam = (req.query.redirectUrl || req.body?.redirectUrl || '');
             if (redirectUrlParam && (redirectUrlParam.startsWith('aibus://') || redirectUrlParam.startsWith('exp://'))) {
-                const sep = redirectUrlParam.includes('?') ? '&' : '?';
-                res.redirect(`${redirectUrlParam}${sep}merchantTxnId=${encodeURIComponent(merchantTxnId)}&bookingId=${encodeURIComponent(bookingId)}`);
+                const validated = (0, paymentRedirect_1.paymentRedirect)(redirectUrlParam);
+                const target = new URL(validated);
+                target.searchParams.set('merchantTxnId', merchantTxnId);
+                target.searchParams.set('bookingId', bookingId);
+                res.redirect(target.toString());
                 return;
             }
             const target = new URL((0, paymentRedirect_1.paymentRedirect)(redirectUrlParam));

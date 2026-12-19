@@ -5,6 +5,7 @@ exports.startRecoveryLoop = startRecoveryLoop;
 const expireCheckout_1 = require("../modules/bookings/expireCheckout");
 const tickets_service_1 = require("../modules/tickets/tickets.service");
 const database_1 = require("../infrastructure/database");
+const redis_1 = require("../infrastructure/redis");
 const logger_1 = require("../infrastructure/logger");
 const payments_service_1 = require("../modules/payments/payments.service");
 const cancellations_service_1 = require("../modules/cancellations/cancellations.service");
@@ -13,6 +14,8 @@ const index_1 = require("./index");
 async function recoverTransactions() {
     const db = (0, database_1.getPrismaClient)();
     const cutoff = new Date(Date.now() - 120000);
+    // Fast cutoff for newly captured payments so confirmation completes quickly even if Redis/BullMQ is down.
+    const fastConfirmCutoff = new Date(Date.now() - 10000);
     // Avoid opening several pooler connections concurrently for independent
     // bounded scans. The recovery work itself can fan out afterward.
     const payments = await db.payment.findMany({
@@ -28,10 +31,10 @@ async function recoverTransactions() {
     });
     const bookings = await db.booking.findMany({
         where: {
-            status: {
-                in: ["PAYMENT_SUCCESS", "BOOKING_REQUESTED", "BOOKING_UNKNOWN"],
-            },
-            updatedAt: { lt: cutoff },
+            OR: [
+                { status: "PAYMENT_SUCCESS", updatedAt: { lt: fastConfirmCutoff } },
+                { status: { in: ["BOOKING_REQUESTED", "BOOKING_UNKNOWN"] }, updatedAt: { lt: cutoff } },
+            ],
         },
         orderBy: { updatedAt: "asc" },
         take: 20,
@@ -97,7 +100,7 @@ async function recoverTransactions() {
             if (!claimed.count)
                 return;
             try {
-                await payments_service_1.PaymentsService.getInstance().verifyPayment({ bookingId: p.bookingId, merchantTxnId: p.merchantTxnId }, undefined, true);
+                await payments_service_1.PaymentsService.getInstance().verifyPayment({ bookingId: p.bookingId, merchantTxnId: p.merchantTxnId }, undefined, true, { source: "recovery" });
             }
             finally {
                 await db.payment.updateMany({
@@ -159,13 +162,24 @@ function startRecoveryLoop() {
         if (running || stopped)
             return;
         running = true;
+        const lockKey = "lock:recovery_loop";
+        const lockOwner = `worker-${process.pid}`;
+        let hasLock = true;
         try {
+            if ((0, redis_1.isRedisAvailable)()) {
+                hasLock = await (0, redis_1.acquireLock)(lockKey, lockOwner, 25);
+                if (!hasLock)
+                    return;
+            }
             await recoverTransactions();
         }
         catch (err) {
             logger_1.logger.error({ err }, "Transaction recovery scan failed");
         }
         finally {
+            if (hasLock && (0, redis_1.isRedisAvailable)()) {
+                await (0, redis_1.releaseLock)(lockKey, lockOwner).catch(() => { });
+            }
             running = false;
         }
     };

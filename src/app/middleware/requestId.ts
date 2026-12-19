@@ -23,8 +23,12 @@ export function requestIdMiddleware(
   res: Response,
   next: NextFunction
 ): void {
+  const rawHeader = req.headers['x-request-id'];
+  const candidate = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
   const requestId =
-    (req.headers['x-request-id'] as string) || uuidv4();
+    candidate && /^[a-zA-Z0-9._-]{1,64}$/.test(candidate)
+      ? candidate
+      : uuidv4();
 
   req.requestId = requestId;
   req.startTime = Date.now();

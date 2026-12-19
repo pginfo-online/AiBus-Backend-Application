@@ -4,6 +4,7 @@ exports.CancellationsController = void 0;
 const cancellations_service_1 = require("./cancellations.service");
 const gdsAdapter_1 = require("../../providers/gds/gdsAdapter");
 const response_1 = require("../../shared/utils/response");
+const errors_1 = require("../../shared/errors");
 class CancellationsController {
     cancellationsService;
     gdsAdapter;
@@ -16,10 +17,10 @@ class CancellationsController {
             const bookingId = Array.isArray(req.params.bookingId)
                 ? req.params.bookingId[0]
                 : req.params.bookingId;
-            const seatNos = req.query.seatNos
-                ? req.query.seatNos.split(",")
-                : undefined;
-            const result = await this.cancellationsService.checkCancellability(bookingId, seatNos, req.user?.sub);
+            if (req.query.seatNos !== undefined && String(req.query.seatNos).trim() !== "") {
+                throw new errors_1.ValidationError("Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.");
+            }
+            const result = await this.cancellationsService.checkCancellability(bookingId, req.user?.sub);
             response_1.ApiResponse.success(res, result);
         }
         catch (error) {
@@ -31,16 +32,17 @@ class CancellationsController {
             const bookingId = Array.isArray(req.params.bookingId)
                 ? req.params.bookingId[0]
                 : req.params.bookingId;
-            const rawSeatNos = req.body?.seatNos || req.body?.SeatNos || req.body?.seats;
-            const seatNos = Array.isArray(rawSeatNos)
-                ? rawSeatNos
-                : typeof rawSeatNos === "string"
-                    ? rawSeatNos.split(",")
-                    : [];
+            const rawSeatNos = req.body?.seatNos ?? req.body?.SeatNos ?? req.body?.seats;
+            if (rawSeatNos !== undefined &&
+                rawSeatNos !== null &&
+                (!Array.isArray(rawSeatNos) || rawSeatNos.length > 0) &&
+                String(rawSeatNos).trim() !== "") {
+                throw new errors_1.ValidationError("Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.");
+            }
             const reason = req.body?.reason;
             const refundToWallet = req.body?.refundToWallet === true;
             const userId = req.user?.sub;
-            const result = await this.cancellationsService.cancelSeats(bookingId, seatNos, reason, userId, refundToWallet);
+            const result = await this.cancellationsService.cancelSeats(bookingId, reason, userId, refundToWallet);
             (0, response_1.sendSuccess)(res, { data: result, statusCode: result.cancellation.status === 'COMPLETED' ? 200 : 202 });
         }
         catch (error) {

@@ -88,7 +88,7 @@ export class RazorpayAdapter implements IPaymentGateway {
       key: keyId,
       amount: amountInPaise,
       currency: params.currency || 'INR',
-      name: env.APP_NAME || 'AiBus',
+      name: 'AiBus',
       description: `Bus Booking #${params.bookingNumber}`,
       order_id: orderId,
       prefill: {
@@ -102,7 +102,7 @@ export class RazorpayAdapter implements IPaymentGateway {
         merchantTxnId,
       },
       theme: {
-        color: '#013C9A', // Primary brand color
+        color: '#CF3544', // Primary brand color
       },
       // Native UPI intent configuration (Android & iOS direct deep-link triggers)
       upi: {
@@ -172,6 +172,28 @@ export class RazorpayAdapter implements IPaymentGateway {
       paymentMethod: payment.method,
       bankTransactionId: payment.acquirer_data?.bank_transaction_id || payment.acquirer_data?.rrn,
     };
+  }
+
+  public async fetchOrder(orderId: string): Promise<{
+    id: string;
+    receipt?: string;
+    notes?: Record<string, string>;
+    amount?: number;
+    status?: string;
+  } | null> {
+    if (!this.client || !orderId) return null;
+    try {
+      const { data } = await this.client.get<{
+        id: string;
+        receipt?: string;
+        notes?: Record<string, string>;
+        amount?: number;
+        status?: string;
+      }>(`/orders/${encodeURIComponent(orderId)}`);
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -90,14 +90,12 @@ export declare const createCheckoutSessionSchema: z.ZodObject<{
     redirectUrl: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export declare const cancelBookingSchema: z.ZodObject<{
-    seatNos: z.ZodOptional<z.ZodUnion<readonly [z.ZodArray<z.ZodString>, z.ZodPipe<z.ZodString, z.ZodTransform<string[], string>>]>>;
     reason: z.ZodOptional<z.ZodString>;
     refundToWallet: z.ZodOptional<z.ZodBoolean>;
-}, z.core.$strip>;
+}, z.core.$loose>;
 export declare const bulkCancelSchema: z.ZodObject<{
     items: z.ZodArray<z.ZodObject<{
         bookingId: z.ZodString;
-        seatNos: z.ZodOptional<z.ZodUnion<readonly [z.ZodArray<z.ZodString>, z.ZodPipe<z.ZodString, z.ZodTransform<string[], string>>]>>;
     }, z.core.$strip>>;
     reason: z.ZodOptional<z.ZodString>;
     refundToWallet: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;

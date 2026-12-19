@@ -70,8 +70,11 @@ export class PaymentsController {
       const redirectUrlParam = (req.query.redirectUrl || req.body?.redirectUrl || '') as string;
 
       if (redirectUrlParam && (redirectUrlParam.startsWith('aibus://') || redirectUrlParam.startsWith('exp://'))) {
-        const sep = redirectUrlParam.includes('?') ? '&' : '?';
-        res.redirect(`${redirectUrlParam}${sep}merchantTxnId=${encodeURIComponent(merchantTxnId)}&bookingId=${encodeURIComponent(bookingId)}`);
+        const validated = paymentRedirect(redirectUrlParam);
+        const target = new URL(validated);
+        target.searchParams.set('merchantTxnId', merchantTxnId);
+        target.searchParams.set('bookingId', bookingId);
+        res.redirect(target.toString());
         return;
       }
 

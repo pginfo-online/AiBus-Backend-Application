@@ -63,3 +63,22 @@ describe('capture recovery without synchronous operator work', () => {
     expect(gateway.verifyPayment).not.toHaveBeenCalled();
   });
 });
+
+it('rejects a callback for a different gateway order before verification', async () => {
+  await expect(payments.verifyPayment({ bookingId: 'booking', merchantTxnId: 'merchant', gatewayOrderId: 'order_other' }, 'owner')).rejects.toThrow();
+  expect(gateway.verifyPayment).not.toHaveBeenCalled();
+});
+it('checks the whole order for late capture after a failed attempt', async () => {
+  state.payment.status = 'FAILED';
+  state.payment.gatewayPaymentId = 'pay_failed';
+  state.booking.status = 'PAYMENT_FAILED';
+  await payments.verifyPayment({ bookingId: 'booking', merchantTxnId: 'merchant' }, 'owner');
+  expect(gateway.verifyPayment.mock.calls[0][1].gatewayPaymentId).toBeUndefined();
+  expect(state.booking.status).toBe('PAYMENT_SUCCESS');
+});
+it('does not downgrade a booking when a concurrent capture wins', async () => {
+  gateway.verifyPayment.mockResolvedValue({ success: false, status: 'FAILED' });
+  db.payment.updateMany.mockResolvedValueOnce({ count: 0 });
+  await payments.verifyPayment({ bookingId: 'booking', merchantTxnId: 'merchant' }, 'owner');
+  expect(db.booking.updateMany).not.toHaveBeenCalled();
+});

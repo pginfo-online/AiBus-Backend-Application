@@ -4,6 +4,7 @@ export declare class PassengersService {
         id: string;
     }>;
     list(userId: string): Promise<{
+        mobile: string | null;
         name: string;
         userId: string;
         id: string;
@@ -13,9 +14,9 @@ export declare class PassengersService {
         gender: string;
         age: number | null;
         ageRecordedOn: Date | null;
-        mobile: string | null;
     }[]>;
     save(userId: string, input: PassengerInput, id?: string, requestKey?: string): Promise<{
+        mobile: string | null;
         name: string;
         userId: string;
         id: string;
@@ -25,7 +26,6 @@ export declare class PassengersService {
         gender: string;
         age: number | null;
         ageRecordedOn: Date | null;
-        mobile: string | null;
     }>;
 }
 //# sourceMappingURL=passengers.service.d.ts.map

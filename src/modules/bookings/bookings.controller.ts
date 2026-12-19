@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { BookingsService } from './bookings.service';
 import { ApiResponse } from '../../shared/utils/response';
+import { subscribeBookingStatus, TERMINAL_BOOKING_STATUSES } from './bookingEvents';
 
 export class BookingsController {
   private bookingsService: BookingsService;
@@ -36,6 +37,68 @@ export class BookingsController {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const booking = await this.bookingsService.getBooking(id, req.user?.sub);
       ApiResponse.success(res, booking);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public streamBookingEvents = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const booking = await this.bookingsService.getBooking(id, req.user?.sub);
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      const send = (payload: unknown) => {
+        if (res.writableEnded) return;
+        res.write(`event: status\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      const latestPayment = Array.isArray(booking.payments) ? booking.payments[0] : undefined;
+      send({
+        bookingId: booking.id,
+        status: booking.status,
+        paymentStatus: latestPayment?.status,
+        ticketNumber: booking.providerTicketNo || booking.ticket?.ticketNumber || null,
+        pnrNumber: booking.providerPnrNo || booking.ticket?.pnrNumber || null,
+        updatedAt: new Date(booking.updatedAt).toISOString(),
+      });
+
+      if (TERMINAL_BOOKING_STATUSES.has(booking.status)) {
+        res.end();
+        return;
+      }
+
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(keepalive);
+        clearTimeout(maxLife);
+        unsubscribe();
+        if (!res.writableEnded) res.end();
+      };
+
+      const unsubscribe = subscribeBookingStatus(booking.id, (event) => {
+        send(event);
+        if (TERMINAL_BOOKING_STATUSES.has(event.status)) {
+          cleanup();
+        }
+      });
+
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded) res.write(': keepalive\n\n');
+      }, 15_000);
+
+      // Cap SSE stream lifetime to avoid dangling sockets behind proxies.
+      const maxLife = setTimeout(cleanup, 5 * 60_000);
+
+      req.on('close', cleanup);
+      res.on('close', cleanup);
     } catch (error) {
       next(error);
     }

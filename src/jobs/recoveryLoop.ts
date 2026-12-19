@@ -1,6 +1,7 @@
 import { expireUnpaidCheckout } from "../modules/bookings/expireCheckout";
 import { TicketsService } from "../modules/tickets/tickets.service";
 import { getPrismaClient } from "../infrastructure/database";
+import { acquireLock, isRedisAvailable, releaseLock } from "../infrastructure/redis";
 import { logger } from "../infrastructure/logger";
 import { PaymentsService } from "../modules/payments/payments.service";
 import { CancellationsService } from "../modules/cancellations/cancellations.service";
@@ -10,6 +11,8 @@ import { processRefund, reconcileBooking } from "./index";
 export async function recoverTransactions() {
   const db = getPrismaClient();
   const cutoff = new Date(Date.now() - 120000);
+  // Fast cutoff for newly captured payments so confirmation completes quickly even if Redis/BullMQ is down.
+  const fastConfirmCutoff = new Date(Date.now() - 10000);
   // Avoid opening several pooler connections concurrently for independent
   // bounded scans. The recovery work itself can fan out afterward.
   const payments = await db.payment.findMany({
@@ -25,10 +28,10 @@ export async function recoverTransactions() {
       });
   const bookings = await db.booking.findMany({
         where: {
-          status: {
-            in: ["PAYMENT_SUCCESS", "BOOKING_REQUESTED", "BOOKING_UNKNOWN"],
-          },
-          updatedAt: { lt: cutoff },
+          OR: [
+            { status: "PAYMENT_SUCCESS", updatedAt: { lt: fastConfirmCutoff } },
+            { status: { in: ["BOOKING_REQUESTED", "BOOKING_UNKNOWN"] }, updatedAt: { lt: cutoff } },
+          ],
         },
         orderBy: { updatedAt: "asc" },
         take: 20,
@@ -97,6 +100,7 @@ export async function recoverTransactions() {
           { bookingId: p.bookingId, merchantTxnId: p.merchantTxnId },
           undefined,
           true,
+          { source: "recovery" },
         );
       } finally {
         await db.payment.updateMany({
@@ -161,11 +165,21 @@ export function startRecoveryLoop() {
   const tick = async () => {
     if (running || stopped) return;
     running = true;
+    const lockKey = "lock:recovery_loop";
+    const lockOwner = `worker-${process.pid}`;
+    let hasLock = true;
     try {
+      if (isRedisAvailable()) {
+        hasLock = await acquireLock(lockKey, lockOwner, 25);
+        if (!hasLock) return;
+      }
       await recoverTransactions();
     } catch (err) {
       logger.error({ err }, "Transaction recovery scan failed");
     } finally {
+      if (hasLock && isRedisAvailable()) {
+        await releaseLock(lockKey, lockOwner).catch(() => {});
+      }
       running = false;
     }
   };

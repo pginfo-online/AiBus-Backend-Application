@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getPrismaClient } from "../../infrastructure/database";
 import { getRedisClient, isRedisAvailable } from "../../infrastructure/redis";
 import { PaymentOrchestrator } from "../../infrastructure/payments";
+import { RazorpayAdapter } from "../../infrastructure/payments/adapters/RazorpayAdapter";
 import { ProfileInput, WalletTopupIntentInput, WalletTopupVerifyInput } from "./users.validation";
 import { NotFoundError, ValidationError, AuthorizationError } from "../../shared/errors";
 
@@ -159,6 +160,10 @@ export class UsersService {
     const prisma = getPrismaClient();
     const idempotencyKey = `wallet-topup:${input.gatewayPaymentId}`;
 
+    if (!input.merchantTxnId.startsWith("WTOPUP-")) {
+      throw new AuthorizationError("Invalid wallet top-up transaction reference");
+    }
+
     // 1. Check idempotency first
     const existingTx = await prisma.walletTransaction.findUnique({
       where: { idempotencyKey },
@@ -170,22 +175,50 @@ export class UsersService {
       return this.getWallet(userId);
     }
 
-    // 2. Verify order binding if cached in Redis
+    // 2. Reject any Razorpay order/payment already bound to a bus booking payment
+    const conflictingBookingPayment = await prisma.payment.findFirst({
+      where: {
+        OR: [
+          { gatewayOrderId: input.gatewayOrderId },
+          { gatewayPaymentId: input.gatewayPaymentId },
+        ],
+      },
+      select: { id: true },
+    });
+    if (conflictingBookingPayment) {
+      throw new AuthorizationError("Payment order belongs to a booking, not a wallet top-up");
+    }
+
+    // 3. Verify order binding in Redis or directly from Razorpay Order notes
+    let orderBound = false;
     if (isRedisAvailable()) {
       try {
         const raw = await getRedisClient().get(`wallet:topup:${input.gatewayOrderId}`);
         if (raw) {
           const bound = JSON.parse(raw) as { userId: string; amount: number; merchantTxnId: string };
-          if (bound.userId !== userId) {
+          if (bound.userId !== userId || bound.merchantTxnId !== input.merchantTxnId) {
             throw new AuthorizationError("Wallet top-up order does not belong to this user");
           }
+          orderBound = true;
         }
       } catch (err) {
         if (err instanceof AuthorizationError) throw err;
       }
     }
 
-    // 3. Cryptographically verify Razorpay signature + fetch captured payment
+    if (!orderBound) {
+      const order = await new RazorpayAdapter().fetchOrder(input.gatewayOrderId);
+      if (
+        !order ||
+        order.notes?.purpose !== "CUSTOMER_WALLET_TOPUP" ||
+        order.notes?.userId !== userId ||
+        (order.receipt && order.receipt !== input.merchantTxnId)
+      ) {
+        throw new AuthorizationError("Wallet top-up order could not be verified for this account");
+      }
+    }
+
+    // 4. Cryptographically verify Razorpay signature + fetch captured payment
     const verified = await PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
       merchantTxnId: input.merchantTxnId,
       gatewayOrderId: input.gatewayOrderId,

@@ -32,37 +32,27 @@ class CancellationsService {
         if (!booking) {
             throw new errors_1.NotFoundError("Booking");
         }
-        // If the booking is tied to an account and a user ID is passed, enforce ownership
-        if (booking.userId && userId && booking.userId !== userId) {
-            throw new errors_1.NotFoundError("Booking");
+        if (booking.userId) {
+            if (!userId || booking.userId !== userId) {
+                throw new errors_1.NotFoundError("Booking");
+            }
         }
-        // If booking was created without an account (guest booking) and a user is now logged in,
-        // link it to this user
-        if (!booking.userId && userId) {
-            await (0, database_1.getPrismaClient)()
-                .booking.update({
-                where: { id: booking.id },
-                data: { userId },
-            })
-                .catch(() => { });
-            booking.userId = userId;
+        else if (!isUuid) {
+            throw new errors_1.NotFoundError("Booking");
         }
         return booking;
     }
-    selected(booking, requested) {
+    activeSeats(booking) {
         const active = booking.seats
             .filter((s) => !s.cancelledAt)
-            .map((s) => s.seatNo);
-        const selected = requested?.length
-            ? requested.map((s) => s.trim()).sort()
-            : active.sort();
-        if (!selected.length ||
-            new Set(selected).size !== selected.length ||
-            selected.some((s) => !active.includes(s)))
-            throw new errors_1.ValidationError("Select active seats belonging to this booking");
-        return selected;
+            .map((s) => s.seatNo)
+            .sort();
+        if (!active.length) {
+            throw new errors_1.ValidationError("No active seats remain on this booking for cancellation");
+        }
+        return active;
     }
-    async checkCancellability(identifier, seats, userId) {
+    async checkCancellability(identifier, userId) {
         const booking = await this.owned(identifier, userId);
         const ticketNo = booking.providerTicketNo || booking.ticket?.ticketNumber;
         const pnrNo = booking.providerPnrNo || booking.ticket?.pnrNumber;
@@ -70,11 +60,11 @@ class CancellationsService {
             !ticketNo ||
             !pnrNo)
             throw new errors_1.ValidationError("This booking is not eligible for cancellation");
-        const selected = this.selected(booking, seats);
-        const quote = await this.provider.isCancellable(ticketNo, selected.join(","), pnrNo);
+        const seats = this.activeSeats(booking);
+        const quote = await this.provider.isCancellable(ticketNo, seats.join(","), pnrNo);
         const grossTotal = booking.seats.reduce((sum, s) => sum + Number(s.fareTotal), 0);
         const selectedGross = booking.seats
-            .filter((s) => selected.includes(s.seatNo))
+            .filter((s) => seats.includes(s.seatNo))
             .reduce((sum, s) => sum + Number(s.fareTotal), 0);
         const refundAmount = (0, refundMath_1.cancellationRefund)({
             grossTotal,
@@ -89,36 +79,34 @@ class CancellationsService {
             CancellationCharge: quote.ChargeAmt ?? quote.CancellationCharge,
             bookingId: booking.id,
             bookingNumber: booking.bookingNumber,
-            seatNos: selected.join(","),
+            seatNos: seats.join(","),
             ticketNo,
             pnrNo,
         };
     }
-    async cancelSeats(identifier, seats, reason, userId, refundToWallet = false) {
+    async cancelSeats(identifier, reason, userId, refundToWallet = false) {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await this.owned(identifier, userId);
         // A retry during uncertain cancellation reads the saved operation; it never reissues CancelSeats.
         const outstanding = booking.cancellations.find((c) => c.status === "REQUESTED");
         if (outstanding)
             return this.result(outstanding.id);
-        const previous = booking.cancellations.find((c) => c.status === "COMPLETED" &&
-            seats.length &&
-            c.seatNos.length === seats.length &&
-            seats.every((s) => c.seatNos.includes(s)));
-        if (previous)
+        const previous = booking.cancellations.find((c) => c.status === "COMPLETED");
+        if (previous && booking.status === "CANCELLED") {
             return this.result(previous.id);
+        }
         const ticketNo = booking.providerTicketNo || booking.ticket?.ticketNumber;
         const pnrNo = booking.providerPnrNo || booking.ticket?.pnrNumber;
         if (booking.status !== "CONFIRMED" ||
             !ticketNo ||
             !pnrNo)
             throw new errors_1.ValidationError("This booking is not eligible for cancellation");
-        const selected = this.selected(booking, seats);
-        const quote = await this.provider.isCancellable(ticketNo, selected.join(","), pnrNo);
+        const seats = this.activeSeats(booking);
+        const quote = await this.provider.isCancellable(ticketNo, seats.join(","), pnrNo);
         if (!quote.IsCancellable)
             throw new errors_1.ValidationError(quote.Message || "The operator declined cancellation");
         const key = (0, node_crypto_1.createHash)("sha256")
-            .update(`${booking.id}:${ticketNo}:${selected.join(",")}`)
+            .update(`${booking.id}:${ticketNo}:${seats.join(",")}`)
             .digest("hex");
         const operation = await prisma.$transaction(async (tx) => {
             const claimed = await tx.booking.updateMany({
@@ -136,7 +124,7 @@ class CancellationsService {
                     bookingId: booking.id,
                     userId,
                     status: "REQUESTED",
-                    seatNos: selected,
+                    seatNos: seats,
                     reason,
                     refundToWallet,
                     idempotencyKey: key,
@@ -156,7 +144,7 @@ class CancellationsService {
             const response = await this.provider.cancelSeats({
                 TicketNo: ticketNo,
                 PNR: pnrNo,
-                SeatNos: selected.join(","),
+                SeatNos: seats.join(","),
             });
             await prisma.cancellation.update({
                 where: { id: operation.id },
@@ -215,9 +203,6 @@ class CancellationsService {
                     commissionSnapshot: true,
                 },
             });
-            const remaining = booking.seats.filter((s) => !s.cancelledAt && !pending.seatNos.includes(s.seatNo));
-            if (remaining.length && (!response.NewTicketNo || !response.NewPNRNo))
-                throw new errors_1.ValidationError("Replacement ticket identifiers are required for partial cancellation");
             const grossTotal = booking.seats.reduce((sum, s) => sum + Number(s.fareTotal), 0);
             const selectedGross = booking.seats
                 .filter((s) => pending.seatNos.includes(s.seatNo))
@@ -248,7 +233,6 @@ class CancellationsService {
             await tx.bookingSeat.updateMany({
                 where: {
                     bookingId: booking.id,
-                    seatNo: { in: pending.seatNos },
                     cancelledAt: null,
                 },
                 data: { cancelledAt: new Date() },
@@ -256,30 +240,15 @@ class CancellationsService {
             await tx.booking.update({
                 where: { id: booking.id },
                 data: {
-                    status: remaining.length ? "CONFIRMED" : "CANCELLED",
-                    cancelledAt: remaining.length ? null : new Date(),
+                    status: "CANCELLED",
+                    cancelledAt: new Date(),
                     version: { increment: 1 },
-                    ...(remaining.length
-                        ? {
-                            providerTicketNo: response.NewTicketNo,
-                            providerPnrNo: response.NewPNRNo,
-                            providerHoldId: response.NewHoldId
-                                ? String(response.NewHoldId)
-                                : booking.providerHoldId,
-                        }
-                        : {}),
                 },
             });
             if (booking.ticket)
                 await tx.ticket.update({
                     where: { bookingId: booking.id },
-                    data: remaining.length
-                        ? {
-                            ticketNumber: response.NewTicketNo,
-                            pnrNumber: response.NewPNRNo,
-                            status: "ISSUED",
-                        }
-                        : { status: "CANCELLED" },
+                    data: { status: "CANCELLED" },
                 });
             const payment = (booking.paidPaymentId ? booking.payments.find((p) => p.id === booking.paidPaymentId) : undefined)
                 || booking.payments.find((p) => ['SUCCESS', 'PARTIALLY_REFUNDED'].includes(p.status));
@@ -411,7 +380,7 @@ class CancellationsService {
         let eligibleCount = 0;
         for (const item of items) {
             try {
-                const quote = await this.checkCancellability(item.bookingId, item.seatNos, userId);
+                const quote = await this.checkCancellability(item.bookingId, userId);
                 const refundAmount = Number(quote.RefundAmount || 0);
                 const chargeAmt = Number(quote.CancellationCharge || quote.ChargeAmt || 0);
                 if (quote.IsCancellable) {
@@ -457,7 +426,7 @@ class CancellationsService {
         let walletCreditedCount = 0;
         for (const item of items) {
             try {
-                const res = await this.cancelSeats(item.bookingId, item.seatNos || [], reason || "Bulk cancellation requested by customer", userId, refundToWallet);
+                const res = await this.cancelSeats(item.bookingId, reason || "Bulk cancellation requested by customer", userId, refundToWallet);
                 const refundAmt = Number(res.cancellation.refundAmount || 0);
                 if (res.cancellation.status === "COMPLETED") {
                     succeeded += 1;

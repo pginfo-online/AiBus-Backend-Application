@@ -7,8 +7,8 @@ export declare const createPaymentIntentSchema: z.ZodObject<{
     }>>;
     redirectUrl: z.ZodOptional<z.ZodString>;
     paymentMode: z.ZodOptional<z.ZodEnum<{
-        WALLET: "WALLET";
         ALL: "ALL";
+        WALLET: "WALLET";
         UPI: "UPI";
         CARD: "CARD";
         NETBANKING: "NETBANKING";

@@ -129,7 +129,7 @@ export class TicketsService {
         },
       },
     });
-    if (!booking || (!booking.userId && booking.id !== identifier)) throw new NotFoundError("Booking");
+    if (!booking || (!booking.userId && booking.id.toLowerCase() !== identifier.toLowerCase())) throw new NotFoundError("Booking");
     // Read paths never issue tickets or manufacture operator identifiers.
     const issued = [
       "CONFIRMED",
@@ -211,7 +211,9 @@ export class TicketsService {
       throw new NotFoundError("Confirmed operator ticket");
     }
     const { ResendEmailService } = await import("../../infrastructure/email/resendEmailService");
-    const targetEmail = (overrideEmail || details.booking.contactEmail || "").trim();
+    // Only authenticated booking owners may override the resend destination email.
+    const safeOverride = userId && details.booking.userId === userId ? overrideEmail : undefined;
+    const targetEmail = (safeOverride || details.booking.contactEmail || "").trim();
     const res = await ResendEmailService.getInstance().sendBookingConfirmationEmail(
       details.booking.id,
       targetEmail,

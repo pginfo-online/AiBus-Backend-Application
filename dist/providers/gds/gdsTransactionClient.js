@@ -207,7 +207,10 @@ class GdsTransactionClient {
                     data?.isCancellable === 1;
                 const refundAmt = Number(data?.RefundAmount ?? data?.refundAmount ?? 0);
                 const chargeAmt = Number(data?.ChargeAmt ?? data?.chargeAmt ?? data?.CancellationCharge ?? data?.cancellationCharge ?? 0);
-                const chargePct = Number(data?.ChargePct ?? data?.chargePct ?? data?.RefundPercentage ?? data?.refundPercentage ?? 0);
+                const rawRefundPct = data?.RefundPercentage ?? data?.refundPercentage;
+                const chargePct = Number(data?.ChargePct ??
+                    data?.chargePct ??
+                    (rawRefundPct !== undefined ? Math.max(0, 100 - Number(rawRefundPct)) : 0));
                 const totalFare = Number(data?.TotalFare ?? data?.totalFare ?? data?.CancSeatsTotalFare ?? 0);
                 return {
                     IsCancellable: isCancellableBool,
@@ -245,12 +248,21 @@ class GdsTransactionClient {
                 const raw = response.data;
                 const data = raw?.data || raw;
                 const refundAmt = Number(data?.RefundAmount ?? data?.refundAmount ?? 0);
-                const isSuccess = raw?.success === true ||
-                    data?.Status === 1 ||
-                    data?.status === 1 ||
-                    data?.Status === '1' ||
-                    Boolean(data?.NewTicketNo) ||
-                    (data?.RefundAmount !== undefined && !data?.Error && !data?.error);
+                const explicitStatus = data?.Status ?? data?.status;
+                const explicitFailure = raw?.success === false ||
+                    explicitStatus === 0 ||
+                    explicitStatus === '0' ||
+                    explicitStatus === -1 ||
+                    explicitStatus === '-1' ||
+                    Boolean(data?.Error) ||
+                    Boolean(data?.error);
+                const isSuccess = !explicitFailure &&
+                    (raw?.success === true ||
+                        explicitStatus === 1 ||
+                        explicitStatus === '1' ||
+                        Boolean(data?.NewTicketNo) ||
+                        data?.RefundAmount !== undefined ||
+                        data?.refundAmount !== undefined);
                 if (!isSuccess || !Number.isFinite(refundAmt) || refundAmt < 0) {
                     const errMsg = data?.Message || data?.message || data?.Error?.Msg || data?.Error?.msg || 'Failed to cancel seats with provider';
                     throw new errors_1.ProviderError('GDS', errMsg);

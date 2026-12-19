@@ -39,7 +39,11 @@ export const sendOtpSchema = z.object({
     .refine((val) => /^[6-9]\d{9}$/.test(val), {
       message: 'Please enter a valid 10-digit Indian mobile number',
     }),
-  appHash: z.string().max(30).optional(),
+  appHash: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9+/=]{11}$/, 'Invalid SMS Retriever appHash')
+    .optional(),
 });
 
 export const verifyOtpSchema = z.object({

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { UsersController } from "./users.controller";
 import { z } from "zod";
 import { validate } from "../../app/middleware/validation";
+import { idempotencyMiddleware } from "../../app/middleware/idempotency";
 import {
   passengerSchema,
   passengerParamsSchema,
@@ -27,11 +28,13 @@ usersRouter.patch(
 usersRouter.get("/wallet", controller.getWallet);
 usersRouter.post(
   "/wallet/topup/intent",
+  idempotencyMiddleware(),
   validate({ body: walletTopupIntentSchema }),
   controller.createWalletTopupIntent,
 );
 usersRouter.post(
   "/wallet/topup/verify",
+  idempotencyMiddleware(),
   validate({ body: walletTopupVerifySchema }),
   controller.verifyWalletTopup,
 );

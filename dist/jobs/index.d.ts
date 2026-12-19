@@ -39,6 +39,11 @@ export declare function startTicketGenerationWorker(): import("bullmq").Worker<u
 export declare function startLedgerReconciliationWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
 export declare function scheduleDailyReconciliationJob(): Promise<void>;
 /**
+ * 7. Payment Reconciliation Worker
+ * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ */
+export declare function startPaymentReconciliationWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
+/**
  * Initialize all application background workers
  */
 export declare function initializeWorkers(): void;

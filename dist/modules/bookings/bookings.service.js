@@ -32,10 +32,14 @@ var __importStar = (this && this.__importStar) || (function () {
         return result;
     };
 })();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BookingsService = void 0;
 const access_1 = require("../holds/access");
 const holds_service_1 = require("../holds/holds.service");
+const node_crypto_1 = __importDefault(require("node:crypto"));
 const database_1 = require("../../infrastructure/database");
 const gdsAdapter_1 = require("../../providers/gds/gdsAdapter");
 const queues_1 = require("../../infrastructure/queues");
@@ -45,6 +49,7 @@ const logger_1 = require("../../infrastructure/logger");
 const client_1 = require("@prisma/client");
 const commission_1 = require("../../infrastructure/commission");
 const coupons_service_1 = require("../coupons/coupons.service");
+const bookingEvents_1 = require("./bookingEvents");
 class BookingsService {
     static instance;
     gdsAdapter;
@@ -203,14 +208,6 @@ class BookingsService {
             const currentHold = await tx.seatHold.findUniqueOrThrow({ where: { id: hold.id } });
             if (currentHold.bookingId) {
                 const existing = await tx.booking.findUniqueOrThrow({ where: { id: currentHold.bookingId }, include: { seats: true, passengers: true } });
-                if (existing.agentId || existing.userType === 'AGENT') {
-                    await tx.booking.update({
-                        where: { id: existing.id },
-                        data: { agentId: null, userType: 'CUSTOMER' },
-                    });
-                    existing.agentId = null;
-                    existing.userType = 'CUSTOMER';
-                }
                 checkCheckoutPreferences(existing);
                 return existing;
             }
@@ -355,7 +352,7 @@ class BookingsService {
             redirectUrl: input.redirectUrl,
         }, userId);
         return {
-            booking,
+            booking: await this.getBooking(booking.id, userId),
             paymentIntent,
         };
     }
@@ -387,6 +384,7 @@ class BookingsService {
         });
         if (!claim.count)
             return prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { seats: true, passengers: true, ticket: true } });
+        (0, bookingEvents_1.emitBookingStatus)({ bookingId, status: client_1.BookingStatus.BOOKING_REQUESTED });
         try {
             // Call GDS BookSeats
             const bookRes = await this.gdsAdapter.bookSeats(booking.providerHoldId, booking.seats.reduce((sum, seat) => sum + Number(seat.fareTotal), 0));
@@ -466,6 +464,13 @@ class BookingsService {
                     .catch(() => { });
             }
             this.bookingLogger.info({ bookingId: confirmedBooking.id, pnr: bookRes.PNRNo, ticketNo: bookRes.TicketNo }, 'Booking confirmed successfully');
+            (0, bookingEvents_1.emitBookingStatus)({
+                bookingId: confirmedBooking.id,
+                status: client_1.BookingStatus.CONFIRMED,
+                paymentStatus: 'SUCCESS',
+                ticketNumber: String(bookRes.TicketNo),
+                pnrNumber: String(bookRes.PNRNo),
+            });
             return confirmedBooking;
         }
         catch (err) {
@@ -476,6 +481,7 @@ class BookingsService {
                 data: { status: client_1.BookingStatus.BOOKING_UNKNOWN, version: { increment: 1 } },
             });
             if (unknown.count) {
+                (0, bookingEvents_1.emitBookingStatus)({ bookingId, status: client_1.BookingStatus.BOOKING_UNKNOWN });
                 await (0, queues_1.addJob)(constants_1.QueueName.BOOKING_RECONCILIATION, 'reconcile-unknown-booking', { bookingId, providerHoldId: booking.providerHoldId }, { delay: 10000, attempts: 5, backoff: { type: 'exponential', delay: 5000 } });
             }
             throw err;
@@ -490,7 +496,24 @@ class BookingsService {
                 include: {
                     seats: true,
                     passengers: true,
-                    payments: true,
+                    payments: {
+                        select: {
+                            id: true,
+                            bookingId: true,
+                            merchantTxnId: true,
+                            gateway: true,
+                            gatewayOrderId: true,
+                            gatewayPaymentId: true,
+                            paymentMethod: true,
+                            amount: true,
+                            currency: true,
+                            status: true,
+                            webhookVerified: true,
+                            createdAt: true,
+                            updatedAt: true,
+                        },
+                        orderBy: { createdAt: 'desc' },
+                    },
                     ticket: true,
                     cancellations: true,
                     refunds: true,
@@ -501,7 +524,24 @@ class BookingsService {
                 include: {
                     seats: true,
                     passengers: true,
-                    payments: true,
+                    payments: {
+                        select: {
+                            id: true,
+                            bookingId: true,
+                            merchantTxnId: true,
+                            gateway: true,
+                            gatewayOrderId: true,
+                            gatewayPaymentId: true,
+                            paymentMethod: true,
+                            amount: true,
+                            currency: true,
+                            status: true,
+                            webhookVerified: true,
+                            createdAt: true,
+                            updatedAt: true,
+                        },
+                        orderBy: { createdAt: 'desc' },
+                    },
                     ticket: true,
                     cancellations: true,
                     refunds: true,
@@ -587,7 +627,7 @@ class BookingsService {
     }
     generateBookingNumber() {
         const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-        const randomPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+        const randomPart = node_crypto_1.default.randomBytes(4).toString('hex').toUpperCase();
         return `AIB-${datePart}-${randomPart}`;
     }
 }

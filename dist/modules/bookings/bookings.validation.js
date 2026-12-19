@@ -9,7 +9,11 @@ exports.createBookingSchema = zod_1.z.object({
     toCityId: zod_1.z.coerce.number().int().nonnegative(),
     fromCityName: zod_1.z.string().min(1),
     toCityName: zod_1.z.string().min(1),
-    journeyDate: zod_1.z.string().min(1).transform((val) => (val.includes('T') ? val.split('T')[0] : val)),
+    journeyDate: zod_1.z
+        .string()
+        .min(1)
+        .transform((val) => (val.includes('T') ? val.split('T')[0] : val))
+        .refine((val) => /^\d{4}-\d{2}-\d{2}$/.test(val), 'journeyDate must be YYYY-MM-DD'),
     busId: zod_1.z.coerce.number().int().nonnegative(),
     tripId: zod_1.z.coerce.string().min(1),
     pickupCode: zod_1.z.coerce.string().min(1),
@@ -39,24 +43,31 @@ exports.createCheckoutSessionSchema = exports.createBookingSchema.extend({
     paymentMode: zod_1.z.string().optional(),
     redirectUrl: zod_1.z.string().optional(),
 });
-exports.cancelBookingSchema = zod_1.z.object({
-    seatNos: zod_1.z.union([
-        zod_1.z.array(zod_1.z.string().trim().min(1).max(20)).min(1).max(6),
-        zod_1.z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
-    ]).optional(),
+exports.cancelBookingSchema = zod_1.z
+    .object({
     reason: zod_1.z.string().trim().max(500).optional(),
     refundToWallet: zod_1.z.boolean().optional(),
+})
+    .passthrough()
+    .superRefine((data, ctx) => {
+    for (const key of ['seatNos', 'SeatNos', 'seats']) {
+        const val = data[key];
+        if (val !== undefined &&
+            val !== null &&
+            (!Array.isArray(val) || val.length > 0) &&
+            String(val).trim() !== '') {
+            ctx.addIssue({
+                code: zod_1.z.ZodIssueCode.custom,
+                path: [key],
+                message: 'Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.',
+            });
+        }
+    }
 });
 exports.bulkCancelSchema = zod_1.z.object({
     items: zod_1.z
         .array(zod_1.z.object({
         bookingId: zod_1.z.string().trim().min(1),
-        seatNos: zod_1.z
-            .union([
-            zod_1.z.array(zod_1.z.string().trim().min(1).max(20)).min(1).max(6),
-            zod_1.z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
-        ])
-            .optional(),
     }))
         .min(1, 'Select at least one booking to cancel')
         .max(20, 'Maximum 20 bookings can be cancelled in one bulk request'),

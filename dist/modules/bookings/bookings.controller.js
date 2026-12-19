@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.BookingsController = void 0;
 const bookings_service_1 = require("./bookings.service");
 const response_1 = require("../../shared/utils/response");
+const bookingEvents_1 = require("./bookingEvents");
 class BookingsController {
     bookingsService;
     constructor() {
@@ -35,6 +36,64 @@ class BookingsController {
             const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
             const booking = await this.bookingsService.getBooking(id, req.user?.sub);
             response_1.ApiResponse.success(res, booking);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    streamBookingEvents = async (req, res, next) => {
+        try {
+            const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+            const booking = await this.bookingsService.getBooking(id, req.user?.sub);
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Accel-Buffering', 'no');
+            if (typeof res.flushHeaders === 'function')
+                res.flushHeaders();
+            const send = (payload) => {
+                if (res.writableEnded)
+                    return;
+                res.write(`event: status\ndata: ${JSON.stringify(payload)}\n\n`);
+            };
+            const latestPayment = Array.isArray(booking.payments) ? booking.payments[0] : undefined;
+            send({
+                bookingId: booking.id,
+                status: booking.status,
+                paymentStatus: latestPayment?.status,
+                ticketNumber: booking.providerTicketNo || booking.ticket?.ticketNumber || null,
+                pnrNumber: booking.providerPnrNo || booking.ticket?.pnrNumber || null,
+                updatedAt: new Date(booking.updatedAt).toISOString(),
+            });
+            if (bookingEvents_1.TERMINAL_BOOKING_STATUSES.has(booking.status)) {
+                res.end();
+                return;
+            }
+            let closed = false;
+            const cleanup = () => {
+                if (closed)
+                    return;
+                closed = true;
+                clearInterval(keepalive);
+                clearTimeout(maxLife);
+                unsubscribe();
+                if (!res.writableEnded)
+                    res.end();
+            };
+            const unsubscribe = (0, bookingEvents_1.subscribeBookingStatus)(booking.id, (event) => {
+                send(event);
+                if (bookingEvents_1.TERMINAL_BOOKING_STATUSES.has(event.status)) {
+                    cleanup();
+                }
+            });
+            const keepalive = setInterval(() => {
+                if (!res.writableEnded)
+                    res.write(': keepalive\n\n');
+            }, 15_000);
+            // Cap SSE stream lifetime to avoid dangling sockets behind proxies.
+            const maxLife = setTimeout(cleanup, 5 * 60_000);
+            req.on('close', cleanup);
+            res.on('close', cleanup);
         }
         catch (error) {
             next(error);

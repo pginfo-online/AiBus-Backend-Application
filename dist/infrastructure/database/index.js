@@ -52,23 +52,25 @@ function buildPrismaDatasourceUrl(rawUrl) {
 }
 function createPrismaClient() {
     const datasourceUrl = buildPrismaDatasourceUrl(env_1.env.DATABASE_URL);
+    const enableQueryEvents = env_1.env.NODE_ENV !== 'production' || env_1.env.LOG_LEVEL === 'debug' || env_1.env.LOG_LEVEL === 'trace';
     const client = new client_1.PrismaClient({
         datasourceUrl,
         log: [
-            { level: 'query', emit: 'event' },
+            ...(enableQueryEvents ? [{ level: 'query', emit: 'event' }] : []),
             { level: 'error', emit: 'event' },
             { level: 'warn', emit: 'event' },
         ],
     });
-    // Log slow queries in development
-    client.$on('query', (e) => {
-        if (e.duration > 500) {
-            prismaLogger.warn({ duration: e.duration, query: e.query }, 'Slow query detected');
-        }
-        else {
-            prismaLogger.trace({ duration: e.duration, query: e.query }, 'Query executed');
-        }
-    });
+    if (enableQueryEvents) {
+        client.$on('query', (e) => {
+            if (e.duration > 500) {
+                prismaLogger.warn({ duration: e.duration, query: e.query }, 'Slow query detected');
+            }
+            else {
+                prismaLogger.trace({ duration: e.duration, query: e.query }, 'Query executed');
+            }
+        });
+    }
     client.$on('error', (e) => {
         prismaLogger.error({ target: e.target, message: e.message }, 'Prisma error');
     });

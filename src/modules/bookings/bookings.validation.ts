@@ -7,7 +7,11 @@ export const createBookingSchema = z.object({
   toCityId: z.coerce.number().int().nonnegative(),
   fromCityName: z.string().min(1),
   toCityName: z.string().min(1),
-  journeyDate: z.string().min(1).transform((val) => (val.includes('T') ? val.split('T')[0] : val)),
+  journeyDate: z
+    .string()
+    .min(1)
+    .transform((val) => (val.includes('T') ? val.split('T')[0] : val))
+    .refine((val) => /^\d{4}-\d{2}-\d{2}$/.test(val), 'journeyDate must be YYYY-MM-DD'),
   busId: z.coerce.number().int().nonnegative(),
   tripId: z.coerce.string().min(1),
   pickupCode: z.coerce.string().min(1),
@@ -39,26 +43,35 @@ export const createCheckoutSessionSchema = createBookingSchema.extend({
   redirectUrl: z.string().optional(),
 });
 
-export const cancelBookingSchema = z.object({
-  seatNos: z.union([
-    z.array(z.string().trim().min(1).max(20)).min(1).max(6),
-    z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
-  ]).optional(),
-  reason: z.string().trim().max(500).optional(),
-  refundToWallet: z.boolean().optional(),
-});
+export const cancelBookingSchema = z
+  .object({
+    reason: z.string().trim().max(500).optional(),
+    refundToWallet: z.boolean().optional(),
+  })
+  .passthrough()
+  .superRefine((data: Record<string, unknown>, ctx) => {
+    for (const key of ['seatNos', 'SeatNos', 'seats']) {
+      const val = data[key];
+      if (
+        val !== undefined &&
+        val !== null &&
+        (!Array.isArray(val) || val.length > 0) &&
+        String(val).trim() !== ''
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: 'Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.',
+        });
+      }
+    }
+  });
 
 export const bulkCancelSchema = z.object({
   items: z
     .array(
       z.object({
         bookingId: z.string().trim().min(1),
-        seatNos: z
-          .union([
-            z.array(z.string().trim().min(1).max(20)).min(1).max(6),
-            z.string().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
-          ])
-          .optional(),
       })
     )
     .min(1, 'Select at least one booking to cancel')

@@ -81,4 +81,19 @@ describe("Phase 1 backend fixes", () => {
     const cancelPostRes = await request(app).post("/cancellations/cancelseats").send({ TicketNo: "123", SeatNos: "1" });
     expect(cancelPostRes.status).toBe(401);
   });
+
+  it("rejects partial seatNos cancellation requests on check and cancel routes", async () => {
+    const app = express();
+    app.use(express.json());
+    app.use("/cancellations", cancellationsRouter);
+    app.use(errorHandler);
+
+    const checkRes = await request(app).get("/cancellations/BOOK-1/check?seatNos=A1");
+    expect(checkRes.status).toBe(400);
+    expect(checkRes.body.error.code).toBe("VALIDATION_ERROR");
+
+    const postRes = await request(app).post("/cancellations/BOOK-1").send({ seatNos: ["A1"] });
+    expect(postRes.status).toBe(400);
+    expect(postRes.body.error.code).toBe("VALIDATION_ERROR");
+  });
 });

@@ -42,6 +42,7 @@ exports.startNotificationWorkers = startNotificationWorkers;
 exports.startTicketGenerationWorker = startTicketGenerationWorker;
 exports.startLedgerReconciliationWorker = startLedgerReconciliationWorker;
 exports.scheduleDailyReconciliationJob = scheduleDailyReconciliationJob;
+exports.startPaymentReconciliationWorker = startPaymentReconciliationWorker;
 exports.initializeWorkers = initializeWorkers;
 const coupons_service_1 = require("../modules/coupons/coupons.service");
 const queues_1 = require("../infrastructure/queues");
@@ -54,6 +55,7 @@ const env_1 = require("../config/env");
 const ledger_management_service_1 = require("../modules/admin/ledger-management/ledger-management.service");
 const ledger_1 = require("../infrastructure/ledger");
 const bookings_service_1 = require("../modules/bookings/bookings.service");
+const bookingEvents_1 = require("../modules/bookings/bookingEvents");
 const bookingOutcome_1 = require("../modules/bookings/bookingOutcome");
 const payments_1 = require("../infrastructure/payments");
 const workerLogger = logger_1.logger.child({ module: "background-workers" });
@@ -160,6 +162,13 @@ async function reconcileBooking(data) {
             workerLogger.warn({ queueErr }, "Failed to queue notifications after reconciliation confirm");
         }
         workerLogger.info({ bookingId }, "Reconciliation SUCCESS: Booking marked CONFIRMED and ticket issued");
+        (0, bookingEvents_1.emitBookingStatus)({
+            bookingId,
+            status: client_1.BookingStatus.CONFIRMED,
+            paymentStatus: client_1.PaymentStatus.SUCCESS,
+            ticketNumber: String(statusResponse.TicketNo),
+            pnrNumber: String(statusResponse.PNRNo),
+        });
     }
     else if (statusResponse.Status === -1 || statusResponse.Status === -2) {
         if (statusResponse.Status === -2 &&
@@ -304,6 +313,11 @@ async function reconcileBooking(data) {
             if (!job)
                 throw new Error("Could not enqueue refund");
         }
+        (0, bookingEvents_1.emitBookingStatus)({
+            bookingId,
+            status: client_1.BookingStatus.BOOKING_FAILED,
+            reason: "Booking failed at operator; refund initiated",
+        });
     }
     else {
         // Status 0 or unknown = still in progress at provider; retry via BullMQ exponential backoff
@@ -448,6 +462,11 @@ async function processRefund(data) {
                     gatewayRefundId: refundResult.gatewayRefundId,
                 },
             });
+            if (pending) {
+                // The durable recovery scanner rechecks this refund by its original gateway ID.
+                workerLogger.info({ refundId, gateway: targetGateway }, "Gateway accepted refund, awaiting settlement");
+                return;
+            }
             workerLogger.error({
                 refundId,
                 gateway: targetGateway,
@@ -569,11 +588,33 @@ async function scheduleDailyReconciliationJob() {
     }
 }
 /**
+ * 7. Payment Reconciliation Worker
+ * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ */
+function startPaymentReconciliationWorker() {
+    return (0, queues_1.createWorker)(constants_1.QueueName.PAYMENT_RECONCILIATION, async (job) => {
+        const data = job.data;
+        const prisma = (0, database_1.getPrismaClient)();
+        const payment = data.merchantTxnId
+            ? await prisma.payment.findUnique({ where: { merchantTxnId: data.merchantTxnId } })
+            : data.paymentId
+                ? await prisma.payment.findUnique({ where: { id: data.paymentId } })
+                : null;
+        if (!payment) {
+            workerLogger.warn({ jobId: job.id, data }, "Payment record not found for reconciliation");
+            return;
+        }
+        const { PaymentsService } = await Promise.resolve().then(() => __importStar(require("../modules/payments/payments.service")));
+        await PaymentsService.getInstance().verifyPayment({ bookingId: payment.bookingId, merchantTxnId: payment.merchantTxnId }, undefined, true, { source: "recovery" });
+    });
+}
+/**
  * Initialize all application background workers
  */
 function initializeWorkers() {
     try {
         startBookingReconciliationWorker();
+        startPaymentReconciliationWorker();
         startHoldExpiryWorker();
         startRefundWorker();
         startNotificationWorkers();

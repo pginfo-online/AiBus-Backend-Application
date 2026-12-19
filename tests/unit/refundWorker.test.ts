@@ -47,3 +47,12 @@ describe('refund settlement worker', () => {
     expect(gateway.processRefund).not.toHaveBeenCalled();
   });
 });
+
+it('keeps an accepted gateway refund processing until settlement', async () => {
+  gateway.processRefund.mockResolvedValue({ success: false, code: 'REFUND_PENDING', gatewayRefundId: 'rfnd_test' });
+  await processRefund({ refundId: 'refund' });
+  expect(db.refund.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    data: { status: 'PROCESSING', gatewayRefundId: 'rfnd_test' }
+  }));
+  expect(db.payment.update).not.toHaveBeenCalled();
+});

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { CancellationsService } from "./cancellations.service";
 import { GdsAdapter } from "../../providers/gds/gdsAdapter";
 import { ApiResponse, sendSuccess } from "../../shared/utils/response";
+import { ValidationError } from "../../shared/errors";
 
 export class CancellationsController {
   private cancellationsService: CancellationsService;
@@ -21,12 +22,13 @@ export class CancellationsController {
       const bookingId = Array.isArray(req.params.bookingId)
         ? req.params.bookingId[0]
         : req.params.bookingId;
-      const seatNos = req.query.seatNos
-        ? (req.query.seatNos as string).split(",")
-        : undefined;
+      if (req.query.seatNos !== undefined && String(req.query.seatNos).trim() !== "") {
+        throw new ValidationError(
+          "Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.",
+        );
+      }
       const result = await this.cancellationsService.checkCancellability(
         bookingId,
-        seatNos,
         (req as any).user?.sub,
       );
       ApiResponse.success(res, result);
@@ -45,19 +47,23 @@ export class CancellationsController {
         ? req.params.bookingId[0]
         : req.params.bookingId;
       const rawSeatNos =
-        req.body?.seatNos || req.body?.SeatNos || req.body?.seats;
-      const seatNos = Array.isArray(rawSeatNos)
-        ? rawSeatNos
-        : typeof rawSeatNos === "string"
-          ? rawSeatNos.split(",")
-          : [];
+        req.body?.seatNos ?? req.body?.SeatNos ?? req.body?.seats;
+      if (
+        rawSeatNos !== undefined &&
+        rawSeatNos !== null &&
+        (!Array.isArray(rawSeatNos) || rawSeatNos.length > 0) &&
+        String(rawSeatNos).trim() !== ""
+      ) {
+        throw new ValidationError(
+          "Partial seat cancellation is not supported. Only full-ticket cancellation is allowed.",
+        );
+      }
       const reason = req.body?.reason;
       const refundToWallet = req.body?.refundToWallet === true;
       const userId = (req as any).user?.sub;
 
       const result = await this.cancellationsService.cancelSeats(
         bookingId,
-        seatNos,
         reason,
         userId,
         refundToWallet,

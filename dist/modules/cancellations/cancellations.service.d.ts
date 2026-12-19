@@ -3,8 +3,8 @@ export declare class CancellationsService {
     static getInstance(): CancellationsService;
     private provider;
     private owned;
-    private selected;
-    checkCancellability(identifier: string, seats?: string[], userId?: string): Promise<{
+    private activeSeats;
+    checkCancellability(identifier: string, userId?: string): Promise<{
         RefundAmount: number;
         CancellationCharge: number | undefined;
         bookingId: string;
@@ -20,12 +20,12 @@ export declare class CancellationsService {
         RefundPercentage?: number;
         Message?: string;
     }>;
-    cancelSeats(identifier: string, seats: string[], reason?: string, userId?: string, refundToWallet?: boolean): Promise<{
+    cancelSeats(identifier: string, reason?: string, userId?: string, refundToWallet?: boolean): Promise<{
         cancellation: {
             refunds: {
                 userId: string | null;
-                id: string;
                 status: import(".prisma/client").$Enums.RefundStatus;
+                id: string;
                 createdAt: Date;
                 updatedAt: Date;
                 idempotencyKey: string | null;
@@ -42,8 +42,8 @@ export declare class CancellationsService {
             }[];
         } & {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.CancellationStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             totalFare: import("@prisma/client/runtime/library").Decimal;
@@ -64,8 +64,8 @@ export declare class CancellationsService {
         };
         refund: {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.RefundStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             idempotencyKey: string | null;
@@ -82,8 +82,8 @@ export declare class CancellationsService {
         };
         refunds: {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.RefundStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             idempotencyKey: string | null;
@@ -104,8 +104,8 @@ export declare class CancellationsService {
         cancellation: {
             refunds: {
                 userId: string | null;
-                id: string;
                 status: import(".prisma/client").$Enums.RefundStatus;
+                id: string;
                 createdAt: Date;
                 updatedAt: Date;
                 idempotencyKey: string | null;
@@ -122,8 +122,8 @@ export declare class CancellationsService {
             }[];
         } & {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.CancellationStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             totalFare: import("@prisma/client/runtime/library").Decimal;
@@ -144,8 +144,8 @@ export declare class CancellationsService {
         };
         refund: {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.RefundStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             idempotencyKey: string | null;
@@ -162,8 +162,8 @@ export declare class CancellationsService {
         };
         refunds: {
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.RefundStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             idempotencyKey: string | null;
@@ -183,7 +183,6 @@ export declare class CancellationsService {
     settle(id: string): Promise<void>;
     bulkCheckCancellability(items: Array<{
         bookingId: string;
-        seatNos?: string[];
     }>, userId: string): Promise<{
         totalRequested: number;
         eligibleCount: number;
@@ -215,7 +214,6 @@ export declare class CancellationsService {
     }>;
     bulkCancelSeats(items: Array<{
         bookingId: string;
-        seatNos?: string[];
     }>, reason: string | undefined, userId: string, refundToWallet?: boolean): Promise<{
         summary: {
             requested: number;

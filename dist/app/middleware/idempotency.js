@@ -19,7 +19,7 @@ function idempotencyMiddleware(ttlHours = 24) {
             const db = (0, database_1.getPrismaClient)();
             const key = node_crypto_1.default
                 .createHash("sha256")
-                .update(`${req.user?.sub || "guest"}:${req.baseUrl}:${header}`)
+                .update(`${req.user?.sub || "guest"}:${req.method}:${req.originalUrl.split("?")[0]}:${header}`)
                 .digest("hex");
             const requestHash = node_crypto_1.default
                 .createHash("sha256")
@@ -68,15 +68,24 @@ function idempotencyMiddleware(ttlHours = 24) {
             }
             const original = res.json.bind(res);
             res.json = (body) => {
+                // Only cache 2xx responses so transient 4xx/409/5xx errors remain retryable.
+                const shouldCache = res.statusCode >= 200 && res.statusCode < 300;
                 void db.idempotencyRecord
                     .updateMany({
                     where: { key, expiresAt: lease },
-                    data: {
-                        status: res.statusCode >= 500 ? "FAILED" : "RESOLVED",
-                        responseCode: res.statusCode,
-                        responseBody: body,
-                        expiresAt: new Date(Date.now() + ttlHours * 3600000),
-                    },
+                    data: shouldCache
+                        ? {
+                            status: "RESOLVED",
+                            responseCode: res.statusCode,
+                            responseBody: body,
+                            expiresAt: new Date(Date.now() + ttlHours * 3600000),
+                        }
+                        : {
+                            status: "FAILED",
+                            responseCode: res.statusCode,
+                            responseBody: null,
+                            expiresAt: new Date(Date.now() + 60 * 1000),
+                        },
                 })
                     .catch((err) => logger_1.logger.warn({ err }, "Could not cache idempotent response; domain state remains authoritative"));
                 return original(body);

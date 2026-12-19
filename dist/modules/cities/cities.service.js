@@ -99,26 +99,39 @@ class CitiesService {
             'indore',
             'nagpur',
         ];
-        if (popular) {
-            const popularMatches = [];
+        // Match the city first, not an arbitrary stop containing its name.
+        if (popular || (limit && !query?.trim())) {
+            const byName = new Map(cities.map(c => [c.name.trim().toLowerCase(), c]));
+            const ranked = new Map();
             for (const key of POPULAR_KEYS) {
-                const found = cities.find((c) => (c.name || c.City || '').toLowerCase().includes(key));
-                if (found && !popularMatches.some((m) => m.CityId === found.CityId)) {
-                    popularMatches.push(found);
+                const city = byName.get(key);
+                if (city && !ranked.has(city.CityId))
+                    ranked.set(city.CityId, city);
+            }
+            if (!popular) {
+                for (const city of cities) {
+                    if (limit && ranked.size >= limit)
+                        break;
+                    if (!ranked.has(city.CityId))
+                        ranked.set(city.CityId, city);
                 }
             }
-            return limit ? popularMatches.slice(0, limit) : popularMatches;
+            return Array.from(ranked.values()).slice(0, limit);
         }
         // 3. Filter by query if provided (prefix match prioritized, then substring, then state)
         if (query && query.trim()) {
             const q = query.toLowerCase().trim();
+            const exactMatches = [];
             const prefixMatches = [];
             const containsMatches = [];
             const stateMatches = [];
             for (const c of cities) {
                 const cityName = (c.name || c.City || '').toLowerCase();
                 const stateName = (c.State || '').toLowerCase();
-                if (cityName.startsWith(q)) {
+                if (cityName === q) {
+                    exactMatches.push(c);
+                }
+                else if (cityName.startsWith(q)) {
                     prefixMatches.push(c);
                 }
                 else if (cityName.includes(q)) {
@@ -128,25 +141,8 @@ class CitiesService {
                     stateMatches.push(c);
                 }
             }
-            const combined = [...prefixMatches, ...containsMatches, ...stateMatches];
+            const combined = [...exactMatches, ...prefixMatches, ...containsMatches, ...stateMatches];
             return limit ? combined.slice(0, limit) : combined;
-        }
-        // If limit is specified without query, return popular cities first, then others up to limit
-        if (limit) {
-            const popularMatches = [];
-            const otherCities = [];
-            for (const c of cities) {
-                const cityName = (c.name || c.City || '').toLowerCase();
-                if (POPULAR_KEYS.some((pk) => cityName.includes(pk))) {
-                    if (!popularMatches.some((m) => m.CityId === c.CityId)) {
-                        popularMatches.push(c);
-                    }
-                }
-                else {
-                    otherCities.push(c);
-                }
-            }
-            return [...popularMatches, ...otherCities].slice(0, limit);
         }
         return cities;
     }

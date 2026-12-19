@@ -6,8 +6,8 @@ export declare class LedgerManagementService {
     listLedgerEntries(query: ListLedgerQuery): Promise<{
         entries: ({
             agent: {
-                id: string;
                 email: string;
+                id: string;
                 businessName: string;
             } | null;
         } & {

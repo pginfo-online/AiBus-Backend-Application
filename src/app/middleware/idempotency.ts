@@ -19,7 +19,7 @@ export function idempotencyMiddleware(ttlHours = 24) {
       const db = getPrismaClient();
       const key = crypto
         .createHash("sha256")
-        .update(`${req.user?.sub || "guest"}:${req.baseUrl}:${header}`)
+        .update(`${req.user?.sub || "guest"}:${req.method}:${req.originalUrl.split("?")[0]}:${header}`)
         .digest("hex");
       const requestHash = crypto
         .createHash("sha256")
@@ -70,15 +70,24 @@ export function idempotencyMiddleware(ttlHours = 24) {
       }
       const original = res.json.bind(res);
       res.json = (body: unknown) => {
+        // Only cache 2xx responses so transient 4xx/409/5xx errors remain retryable.
+        const shouldCache = res.statusCode >= 200 && res.statusCode < 300;
         void db.idempotencyRecord
           .updateMany({
             where: { key, expiresAt: lease },
-            data: {
-              status: res.statusCode >= 500 ? "FAILED" : "RESOLVED",
-              responseCode: res.statusCode,
-              responseBody: body as any,
-              expiresAt: new Date(Date.now() + ttlHours * 3600000),
-            },
+            data: shouldCache
+              ? {
+                  status: "RESOLVED",
+                  responseCode: res.statusCode,
+                  responseBody: body as any,
+                  expiresAt: new Date(Date.now() + ttlHours * 3600000),
+                }
+              : {
+                  status: "FAILED",
+                  responseCode: res.statusCode,
+                  responseBody: null as any,
+                  expiresAt: new Date(Date.now() + 60 * 1000),
+                },
           })
           .catch((err) =>
             logger.warn(

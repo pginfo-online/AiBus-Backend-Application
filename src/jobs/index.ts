@@ -18,6 +18,7 @@ import {
   buildRefundLines,
 } from "../infrastructure/ledger";
 import { BookingsService } from "../modules/bookings/bookings.service";
+import { emitBookingStatus } from "../modules/bookings/bookingEvents";
 import { remainingPaymentStatus } from "../modules/bookings/bookingOutcome";
 import { PaymentOrchestrator } from "../infrastructure/payments";
 
@@ -162,6 +163,13 @@ export async function reconcileBooking(data: {
       { bookingId },
       "Reconciliation SUCCESS: Booking marked CONFIRMED and ticket issued",
     );
+    emitBookingStatus({
+      bookingId,
+      status: BookingStatus.CONFIRMED,
+      paymentStatus: PaymentStatus.SUCCESS,
+      ticketNumber: String(statusResponse.TicketNo),
+      pnrNumber: String(statusResponse.PNRNo),
+    });
   } else if (statusResponse.Status === -1 || statusResponse.Status === -2) {
     if (
       statusResponse.Status === -2 &&
@@ -318,6 +326,11 @@ export async function reconcileBooking(data: {
       );
       if (!job) throw new Error("Could not enqueue refund");
     }
+    emitBookingStatus({
+      bookingId,
+      status: BookingStatus.BOOKING_FAILED,
+      reason: "Booking failed at operator; refund initiated",
+    });
   } else {
     // Status 0 or unknown = still in progress at provider; retry via BullMQ exponential backoff
     throw new Error(
@@ -499,6 +512,11 @@ export async function processRefund(data: {
           gatewayRefundId: refundResult.gatewayRefundId,
         },
       });
+      if (pending) {
+        // The durable recovery scanner rechecks this refund by its original gateway ID.
+        workerLogger.info({ refundId, gateway: targetGateway }, "Gateway accepted refund, awaiting settlement");
+        return;
+      }
       workerLogger.error(
         {
           refundId,
@@ -689,11 +707,39 @@ export async function scheduleDailyReconciliationJob() {
 }
 
 /**
+ * 7. Payment Reconciliation Worker
+ * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ */
+export function startPaymentReconciliationWorker() {
+  return createWorker(QueueName.PAYMENT_RECONCILIATION, async (job) => {
+    const data = job.data as { bookingId?: string; merchantTxnId?: string; paymentId?: string };
+    const prisma = getPrismaClient();
+    const payment = data.merchantTxnId
+      ? await prisma.payment.findUnique({ where: { merchantTxnId: data.merchantTxnId } })
+      : data.paymentId
+        ? await prisma.payment.findUnique({ where: { id: data.paymentId } })
+        : null;
+    if (!payment) {
+      workerLogger.warn({ jobId: job.id, data }, "Payment record not found for reconciliation");
+      return;
+    }
+    const { PaymentsService } = await import("../modules/payments/payments.service");
+    await PaymentsService.getInstance().verifyPayment(
+      { bookingId: payment.bookingId, merchantTxnId: payment.merchantTxnId },
+      undefined,
+      true,
+      { source: "recovery" },
+    );
+  });
+}
+
+/**
  * Initialize all application background workers
  */
 export function initializeWorkers() {
   try {
     startBookingReconciliationWorker();
+    startPaymentReconciliationWorker();
     startHoldExpiryWorker();
     startRefundWorker();
     startNotificationWorkers();

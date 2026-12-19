@@ -10,17 +10,18 @@ export declare class PaymentManagementService {
     listPayments(query: ListPaymentsQuery): Promise<{
         payments: ({
             booking: {
-                id: string;
-                status: import(".prisma/client").$Enums.BookingStatus;
                 contactEmail: string;
+                status: import(".prisma/client").$Enums.BookingStatus;
+                id: string;
                 bookingNumber: string;
                 contactName: string;
             };
         } & {
             metadata: Prisma.JsonValue | null;
             userId: string | null;
-            id: string;
+            attempts: number;
             status: import(".prisma/client").$Enums.PaymentStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             idempotencyKey: string | null;
@@ -35,7 +36,6 @@ export declare class PaymentManagementService {
             gatewaySignature: string | null;
             merchantTxnId: string;
             webhookVerified: boolean;
-            attempts: number;
         })[];
         pagination: import("../admin.utils").PaginationMeta;
     }>;
@@ -59,8 +59,8 @@ export declare class PaymentManagementService {
             }[];
             cancellations: {
                 userId: string | null;
-                id: string;
                 status: import(".prisma/client").$Enums.CancellationStatus;
+                id: string;
                 createdAt: Date;
                 updatedAt: Date;
                 totalFare: Prisma.Decimal;
@@ -81,8 +81,8 @@ export declare class PaymentManagementService {
             }[];
             refunds: {
                 userId: string | null;
-                id: string;
                 status: import(".prisma/client").$Enums.RefundStatus;
+                id: string;
                 createdAt: Date;
                 updatedAt: Date;
                 idempotencyKey: string | null;
@@ -109,13 +109,14 @@ export declare class PaymentManagementService {
                 isAcSeat: boolean;
             }[];
         } & {
+            contactPhone: string;
+            contactEmail: string;
             version: number;
             userId: string | null;
-            id: string;
             status: import(".prisma/client").$Enums.BookingStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
-            contactEmail: string;
             agentId: string | null;
             userType: string;
             bookingNumber: string;
@@ -148,7 +149,6 @@ export declare class PaymentManagementService {
             ticketEnrichedAt: Date | null;
             walletAmount: Prisma.Decimal;
             contactName: string;
-            contactPhone: string;
             passengerContext: Prisma.JsonValue | null;
             cancellationPolicy: Prisma.JsonValue | null;
             pickupSnapshot: Prisma.JsonValue | null;
@@ -160,8 +160,9 @@ export declare class PaymentManagementService {
     } & {
         metadata: Prisma.JsonValue | null;
         userId: string | null;
-        id: string;
+        attempts: number;
         status: import(".prisma/client").$Enums.PaymentStatus;
+        id: string;
         createdAt: Date;
         updatedAt: Date;
         idempotencyKey: string | null;
@@ -176,7 +177,6 @@ export declare class PaymentManagementService {
         gatewaySignature: string | null;
         merchantTxnId: string;
         webhookVerified: boolean;
-        attempts: number;
     }>;
     /**
      * Manual payment reconciliation — queues a reconciliation job.

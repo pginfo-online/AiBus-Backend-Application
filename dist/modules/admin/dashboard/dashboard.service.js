@@ -280,13 +280,13 @@ class DashboardService {
         // Top users by bookings
         const topUsers = await prisma.$queryRawUnsafe(`SELECT 
         u.id AS user_id,
-        u.full_name,
+        NULLIF(TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))), '') AS full_name,
         u.email,
         COUNT(b.id) AS booking_count,
         COALESCE(SUM(b.total_fare), 0) AS total_spent
       FROM users u
       LEFT JOIN bookings b ON u.id = b.user_id AND b.status = 'CONFIRMED'
-      GROUP BY u.id, u.full_name, u.email
+      GROUP BY u.id, u.first_name, u.last_name, u.email
       ORDER BY booking_count DESC
       LIMIT 10`);
         return {

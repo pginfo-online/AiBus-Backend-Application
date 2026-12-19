@@ -4,13 +4,14 @@ export declare class UsersService {
     private constructor();
     static getInstance(): UsersService;
     getProfile(userId: string): Promise<{
-        id: string;
+        phone: string | null;
         email: string;
+        contactEmail: string | null;
+        status: import(".prisma/client").$Enums.UserStatus;
+        id: string;
         firstName: string;
         lastName: string;
-        phone: string | null;
         role: import(".prisma/client").$Enums.UserRole;
-        status: import(".prisma/client").$Enums.UserStatus;
         emailVerified: boolean;
         phoneVerified: boolean;
         walletBalance: import("@prisma/client/runtime/library").Decimal;
@@ -20,16 +21,16 @@ export declare class UsersService {
         gender: string | null;
         state: string | null;
         personalPhone: string | null;
-        contactEmail: string | null;
     }>;
     updateProfile(userId: string, data: ProfileInput): Promise<{
-        id: string;
+        phone: string | null;
         email: string;
+        contactEmail: string | null;
+        status: import(".prisma/client").$Enums.UserStatus;
+        id: string;
         firstName: string;
         lastName: string;
-        phone: string | null;
         role: import(".prisma/client").$Enums.UserRole;
-        status: import(".prisma/client").$Enums.UserStatus;
         emailVerified: boolean;
         phoneVerified: boolean;
         walletBalance: import("@prisma/client/runtime/library").Decimal;
@@ -39,7 +40,6 @@ export declare class UsersService {
         gender: string | null;
         state: string | null;
         personalPhone: string | null;
-        contactEmail: string | null;
     }>;
     getWallet(userId: string): Promise<{
         walletBalance: number;

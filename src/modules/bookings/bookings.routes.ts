@@ -1,17 +1,17 @@
 import { z } from 'zod';
 import { Router } from 'express';
 import { BookingsController } from './bookings.controller';
-import { validate, optionalAuth, authenticate } from '../../app/middleware';
+import { validate, optionalAuth, authenticate, idempotencyMiddleware } from '../../app/middleware';
 import { createBookingSchema, createCheckoutSessionSchema } from './bookings.validation';
 
 const bookingsRouter = Router();
 const controller = new BookingsController();
 
 // Create booking — allows both guest and authenticated users
-bookingsRouter.post('/', optionalAuth, validate({ body: createBookingSchema }), controller.createBooking);
+bookingsRouter.post('/', optionalAuth, idempotencyMiddleware(), validate({ body: createBookingSchema }), controller.createBooking);
 
 // Consolidated checkout session (booking + payment intent in one atomic call)
-bookingsRouter.post('/checkout-session', optionalAuth, validate({ body: createCheckoutSessionSchema }), controller.createCheckoutSession);
+bookingsRouter.post('/checkout-session', optionalAuth, idempotencyMiddleware(), validate({ body: createCheckoutSessionSchema }), controller.createCheckoutSession);
 
 // Get current user's bookings (authenticated)
 bookingsRouter.get('/my-bookings', authenticate, validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(100).optional(), cursor: z.string().uuid().optional(), filter: z.enum(['UPCOMING', 'PAST_TRIPS', 'CANCELLED']).optional() }) }), controller.getUserBookings);
@@ -25,6 +25,7 @@ bookingsRouter.get('/status/:holdId', optionalAuth, controller.checkBookingStatu
 bookingsRouter.get('/:id/status', optionalAuth, controller.checkBookingStatus);
 
 // Get single booking by ID
+bookingsRouter.get('/:id/events', optionalAuth, controller.streamBookingEvents);
 bookingsRouter.get('/:id', optionalAuth, controller.getBooking);
 
 export { bookingsRouter };

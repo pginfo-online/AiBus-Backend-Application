@@ -17,10 +17,12 @@ export declare class AgentManagementService {
                 isFrozen: boolean;
             } | null;
         } & {
-            id: string;
-            email: string;
             phone: string;
+            email: string;
+            panNumber: string | null;
+            gstNumber: string | null;
             status: import(".prisma/client").$Enums.AgentStatus;
+            id: string;
             createdAt: Date;
             updatedAt: Date;
             state: string;
@@ -30,8 +32,6 @@ export declare class AgentManagementService {
             businessAddress: string;
             pincode: string | null;
             logoUrl: string | null;
-            gstNumber: string | null;
-            panNumber: string | null;
             rejectionReason: string | null;
             approvedAt: Date | null;
             approvedBy: string | null;
@@ -81,13 +81,13 @@ export declare class AgentManagementService {
         } | null;
         staff: ({
             user: {
-                id: string;
+                phone: string | null;
                 email: string;
+                status: import(".prisma/client").$Enums.UserStatus;
+                id: string;
                 firstName: string;
                 lastName: string;
-                phone: string | null;
                 role: import(".prisma/client").$Enums.UserRole;
-                status: import(".prisma/client").$Enums.UserStatus;
             };
         } & {
             userId: string;
@@ -100,13 +100,13 @@ export declare class AgentManagementService {
             joinedAt: Date | null;
         })[];
         bankAccounts: {
+            accountNumber: string;
             id: string;
             createdAt: Date;
             updatedAt: Date;
             agentId: string;
             verifiedAt: Date | null;
             accountHolderName: string;
-            accountNumber: string;
             ifscCode: string;
             bankName: string;
             isVerified: boolean;
@@ -114,10 +114,12 @@ export declare class AgentManagementService {
             withdrawFreezeUntil: Date | null;
         }[];
     } & {
-        id: string;
-        email: string;
         phone: string;
+        email: string;
+        panNumber: string | null;
+        gstNumber: string | null;
         status: import(".prisma/client").$Enums.AgentStatus;
+        id: string;
         createdAt: Date;
         updatedAt: Date;
         state: string;
@@ -127,8 +129,6 @@ export declare class AgentManagementService {
         businessAddress: string;
         pincode: string | null;
         logoUrl: string | null;
-        gstNumber: string | null;
-        panNumber: string | null;
         rejectionReason: string | null;
         approvedAt: Date | null;
         approvedBy: string | null;
@@ -136,10 +136,12 @@ export declare class AgentManagementService {
         suspendedReason: string | null;
     }>;
     reviewKyc(agentId: string, adminId: string, body: KycReviewBody): Promise<{
-        id: string;
-        email: string;
         phone: string;
+        email: string;
+        panNumber: string | null;
+        gstNumber: string | null;
         status: import(".prisma/client").$Enums.AgentStatus;
+        id: string;
         createdAt: Date;
         updatedAt: Date;
         state: string;
@@ -149,8 +151,6 @@ export declare class AgentManagementService {
         businessAddress: string;
         pincode: string | null;
         logoUrl: string | null;
-        gstNumber: string | null;
-        panNumber: string | null;
         rejectionReason: string | null;
         approvedAt: Date | null;
         approvedBy: string | null;
@@ -158,10 +158,12 @@ export declare class AgentManagementService {
         suspendedReason: string | null;
     }>;
     suspendAgent(agentId: string, adminId: string, body: SuspendAgentBody): Promise<{
-        id: string;
-        email: string;
         phone: string;
+        email: string;
+        panNumber: string | null;
+        gstNumber: string | null;
         status: import(".prisma/client").$Enums.AgentStatus;
+        id: string;
         createdAt: Date;
         updatedAt: Date;
         state: string;
@@ -171,8 +173,6 @@ export declare class AgentManagementService {
         businessAddress: string;
         pincode: string | null;
         logoUrl: string | null;
-        gstNumber: string | null;
-        panNumber: string | null;
         rejectionReason: string | null;
         approvedAt: Date | null;
         approvedBy: string | null;
@@ -180,10 +180,12 @@ export declare class AgentManagementService {
         suspendedReason: string | null;
     }>;
     reactivateAgent(agentId: string): Promise<{
-        id: string;
-        email: string;
         phone: string;
+        email: string;
+        panNumber: string | null;
+        gstNumber: string | null;
         status: import(".prisma/client").$Enums.AgentStatus;
+        id: string;
         createdAt: Date;
         updatedAt: Date;
         state: string;
@@ -193,8 +195,6 @@ export declare class AgentManagementService {
         businessAddress: string;
         pincode: string | null;
         logoUrl: string | null;
-        gstNumber: string | null;
-        panNumber: string | null;
         rejectionReason: string | null;
         approvedAt: Date | null;
         approvedBy: string | null;

@@ -226,6 +226,24 @@ export class BookingManagementService {
       );
     }
 
+    // If the booking is already confirmed with the bus operator, cancel via GDS before marking local DB cancelled
+    if (
+      booking.status === BookingStatus.CONFIRMED &&
+      booking.providerTicketNo &&
+      booking.seats.some((s) => !s.cancelledAt)
+    ) {
+      const activeSeats = booking.seats
+        .filter((s) => !s.cancelledAt)
+        .map((s) => s.seatNo)
+        .join(',');
+      const { GdsAdapter } = await import('../../../providers/gds/gdsAdapter');
+      await GdsAdapter.getInstance().cancelSeats({
+        TicketNo: booking.providerTicketNo,
+        PNR: booking.providerPnrNo || undefined,
+        SeatNos: activeSeats,
+      });
+    }
+
     const { cancelledBooking, createdRefundId, walletCreditedAmount } = await prisma.$transaction(async (tx) => {
       const now = new Date();
       // Update booking status
@@ -247,6 +265,11 @@ export class BookingManagementService {
       await tx.seatHold.updateMany({
         where: { bookingId, status: 'ACTIVE' },
         data: { status: 'RELEASED' },
+      });
+
+      await tx.ticket.updateMany({
+        where: { bookingId },
+        data: { status: 'CANCELLED' },
       });
 
       // Create cancellation record

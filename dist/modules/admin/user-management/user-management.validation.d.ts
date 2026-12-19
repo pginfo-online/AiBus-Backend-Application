@@ -17,10 +17,10 @@ export declare const listUsersQuerySchema: z.ZodObject<{
     }>>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         email: "email";
+        status: "status";
         firstName: "firstName";
         lastName: "lastName";
         role: "role";
-        status: "status";
         createdAt: "createdAt";
     }>>>;
     sortOrder: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
