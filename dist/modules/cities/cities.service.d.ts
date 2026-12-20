@@ -1,11 +1,4 @@
-type CityResult = {
-    id: string;
-    providerCityId: number;
-    name: string;
-    City: string;
-    CityId: number;
-    State?: string;
-};
+import { type CityResult } from './cityIndex';
 export declare class CitiesService {
     private static instance;
     private cityCache?;
@@ -18,5 +11,4 @@ export declare class CitiesService {
     getCities(query?: string, limit?: number, popular?: boolean): Promise<CityResult[]>;
     syncCities(): Promise<number>;
 }
-export {};
 //# sourceMappingURL=cities.service.d.ts.map

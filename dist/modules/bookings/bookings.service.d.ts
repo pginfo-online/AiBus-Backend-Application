@@ -420,6 +420,23 @@ export declare class BookingsService {
         confirmedAt: Date | null;
         cancelledAt: Date | null;
     }>;
+    private bookingKey;
+    private authorizeBooking;
+    getStreamSnapshot(id: string, userId?: string): Promise<{
+        userId: string | null;
+        status: import(".prisma/client").$Enums.BookingStatus;
+        id: string;
+        updatedAt: Date;
+        providerTicketNo: string | null;
+        providerPnrNo: string | null;
+        ticket: {
+            ticketNumber: string;
+            pnrNumber: string;
+        } | null;
+        payments: {
+            status: import(".prisma/client").$Enums.PaymentStatus;
+        }[];
+    }>;
     getBooking(id: string, userId?: string): Promise<{
         seats: {
             id: string;
@@ -652,11 +669,6 @@ export declare class BookingsService {
         ticketEnrichedAt: Date | null;
         walletAmount: import("@prisma/client/runtime/library").Decimal;
         contactName: string;
-        passengerContext: import("@prisma/client/runtime/library").JsonValue | null;
-        cancellationPolicy: import("@prisma/client/runtime/library").JsonValue | null;
-        pickupSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
-        dropoffSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
-        idempotencyKey: string | null;
         confirmedAt: Date | null;
         cancelledAt: Date | null;
     })[] | {
@@ -746,11 +758,6 @@ export declare class BookingsService {
             ticketEnrichedAt: Date | null;
             walletAmount: import("@prisma/client/runtime/library").Decimal;
             contactName: string;
-            passengerContext: import("@prisma/client/runtime/library").JsonValue | null;
-            cancellationPolicy: import("@prisma/client/runtime/library").JsonValue | null;
-            pickupSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
-            dropoffSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
-            idempotencyKey: string | null;
             confirmedAt: Date | null;
             cancelledAt: Date | null;
         })[];

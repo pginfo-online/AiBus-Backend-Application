@@ -45,7 +45,8 @@ export class BookingsController {
   public streamBookingEvents = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const booking = await this.bookingsService.getBooking(id, req.user?.sub);
+      const booking = await this.bookingsService.getStreamSnapshot(id, req.user?.sub);
+      if (res.destroyed) return;
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');

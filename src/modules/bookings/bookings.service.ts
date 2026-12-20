@@ -535,85 +535,77 @@ export class BookingsService {
     }
   }
 
-  public async getBooking(id: string, userId?: string) {
-    const prisma = getPrismaClient();
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  private bookingKey(id: string) {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    return uuid ? { id } : { bookingNumber: id };
+  }
 
-    const booking = isUuid
-      ? await prisma.booking.findUnique({
-          where: { id },
-          include: {
-            seats: true,
-            passengers: true,
-            payments: {
-              select: {
-                id: true,
-                bookingId: true,
-                merchantTxnId: true,
-                gateway: true,
-                gatewayOrderId: true,
-                gatewayPaymentId: true,
-                paymentMethod: true,
-                amount: true,
-                currency: true,
-                status: true,
-                webhookVerified: true,
-                createdAt: true,
-                updatedAt: true,
-              },
-              orderBy: { createdAt: 'desc' },
-            },
-            ticket: true,
-            cancellations: true,
-            refunds: true,
-          },
-        })
-      : await prisma.booking.findUnique({
-          where: { bookingNumber: id },
-          include: {
-            seats: true,
-            passengers: true,
-            payments: {
-              select: {
-                id: true,
-                bookingId: true,
-                merchantTxnId: true,
-                gateway: true,
-                gatewayOrderId: true,
-                gatewayPaymentId: true,
-                paymentMethod: true,
-                amount: true,
-                currency: true,
-                status: true,
-                webhookVerified: true,
-                createdAt: true,
-                updatedAt: true,
-              },
-              orderBy: { createdAt: 'desc' },
-            },
-            ticket: true,
-            cancellations: true,
-            refunds: true,
-          },
-        });
-
-    if (!booking || (booking.userId ? booking.userId !== userId : !isUuid)) {
+  private authorizeBooking<T extends { userId: string | null }>(booking: T | null, byId: boolean, userId?: string): T {
+    if (!booking || (booking.userId ? booking.userId !== userId : !byId)) {
       throw new NotFoundError('Booking not found');
     }
-
     return booking;
+  }
+
+  // Stream reconnects need an authorized snapshot, never the passenger manifest.
+  public async getStreamSnapshot(id: string, userId?: string) {
+    const where = this.bookingKey(id);
+    const booking = await getPrismaClient().booking.findUnique({
+      where,
+      select: {
+        id: true, userId: true, status: true, updatedAt: true,
+        providerTicketNo: true, providerPnrNo: true,
+        ticket: { select: { ticketNumber: true, pnrNumber: true } },
+        payments: { select: { status: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+      },
+    });
+    return this.authorizeBooking(booking, !!where.id, userId);
+  }
+
+  public async getBooking(id: string, userId?: string) {
+    const where = this.bookingKey(id);
+    const booking = await getPrismaClient().booking.findUnique({
+      where,
+      include: {
+        seats: true,
+        passengers: true,
+        payments: {
+          select: {
+            id: true,
+            bookingId: true,
+            merchantTxnId: true,
+            gateway: true,
+            gatewayOrderId: true,
+            gatewayPaymentId: true,
+            paymentMethod: true,
+            amount: true,
+            currency: true,
+            status: true,
+            webhookVerified: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        ticket: true,
+        cancellations: true,
+        refunds: true,
+      },
+    });
+    return this.authorizeBooking(booking, !!where.id, userId);
   }
 
   public async getUserBookings(userId: string, options?: { limit: number; cursor?: string; filter?: string }) {
     const prisma = getPrismaClient();
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     const active: BookingStatus[] = [BookingStatus.HELD, BookingStatus.PAYMENT_PENDING, BookingStatus.PAYMENT_SUCCESS, BookingStatus.BOOKING_REQUESTED, BookingStatus.BOOKING_UNKNOWN, BookingStatus.CONFIRMED, BookingStatus.CANCELLATION_REQUESTED];
-    const filters = options?.filter === 'CANCELLED' ? { cancelledAt: { not: null } }
+    const filters = options?.filter === 'CANCELLED' ? { OR: [{ cancelledAt: { not: null } }, { status: BookingStatus.CANCELLED }] }
       : options?.filter === 'UPCOMING' ? { cancelledAt: null, journeyDate: { gte: today }, status: { in: active } }
-      : options?.filter === 'PAST_TRIPS' ? { cancelledAt: null, OR: [{ journeyDate: { lt: today } }, { status: { notIn: active } }] } : {};
+      : options?.filter === 'PAST_TRIPS' ? { cancelledAt: null, status: { not: BookingStatus.CANCELLED }, OR: [{ journeyDate: { lt: today } }, { status: { notIn: active } }] } : {};
     const limit = options?.limit ?? 100;
     const rows = await prisma.booking.findMany({
       where: { userId, ...filters },
+      omit: { passengerContext: true, pickupSnapshot: true, dropoffSnapshot: true, cancellationPolicy: true, idempotencyKey: true },
       include: {
         seats: true,
         passengers: true,

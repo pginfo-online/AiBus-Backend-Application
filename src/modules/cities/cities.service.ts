@@ -1,3 +1,4 @@
+import { CityIndex, type CityResult } from './cityIndex';
 import { GdsAdapter } from '../../providers/gds/gdsAdapter';
 import { getPrismaClient } from '../../infrastructure/database';
 import { getRedisClient } from '../../infrastructure/redis';
@@ -5,11 +6,9 @@ import { RedisPrefix } from '../../shared/constants';
 import { logger } from '../../infrastructure/logger';
 import { ProviderError } from '../../shared/errors';
 
-type CityResult = { id: string; providerCityId: number; name: string; City: string; CityId: number; State?: string };
-
 export class CitiesService {
   private static instance: CitiesService;
-  private cityCache?: { rows: CityResult[]; expiresAt: number };
+  private cityCache?: { rows: CityResult[]; index: CityIndex; expiresAt: number };
   private loadingCities?: Promise<CityResult[]>;
   private gdsAdapter: GdsAdapter;
   private citiesLogger = logger.child({ module: 'cities-service' });
@@ -69,81 +68,12 @@ export class CitiesService {
   public async getCities(query?: string, limit?: number, popular?: boolean) {
     if (!this.cityCache || this.cityCache.expiresAt <= Date.now()) {
       this.loadingCities ??= this.loadCities().then((rows) => {
-        this.cityCache = { rows, expiresAt: Date.now() + 60_000 };
+        this.cityCache = { rows, index: new CityIndex(rows), expiresAt: Date.now() + 60_000 };
         return rows;
       }).finally(() => { this.loadingCities = undefined; });
       await this.loadingCities;
     }
-    const cities = this.cityCache!.rows;
-
-    // Curated high-priority popular cities (matching UI reference ref-1 and ref-3)
-    const POPULAR_KEYS = [
-      'hyderabad',
-      'bengaluru',
-      'bangalore',
-      'chennai',
-      'madras',
-      'goa',
-      'vijayawada',
-      'nellore',
-      'pune',
-      'mumbai',
-      'bombay',
-      'delhi',
-      'latur',
-      'coimbatore',
-      'visakhapatnam',
-      'ahmedabad',
-      'jaipur',
-      'indore',
-      'nagpur',
-    ];
-
-    // Match the city first, not an arbitrary stop containing its name.
-    if (popular || (limit && !query?.trim())) {
-      const byName = new Map(cities.map(c => [c.name.trim().toLowerCase(), c]));
-      const ranked = new Map<number, CityResult>();
-      for (const key of POPULAR_KEYS) {
-        const city = byName.get(key);
-        if (city && !ranked.has(city.CityId)) ranked.set(city.CityId, city);
-      }
-      if (!popular) {
-        for (const city of cities) {
-          if (limit && ranked.size >= limit) break;
-          if (!ranked.has(city.CityId)) ranked.set(city.CityId, city);
-        }
-      }
-      return Array.from(ranked.values()).slice(0, limit);
-    }
-
-    // 3. Filter by query if provided (prefix match prioritized, then substring, then state)
-    if (query && query.trim()) {
-      const q = query.toLowerCase().trim();
-      const exactMatches: typeof cities = [];
-      const prefixMatches: typeof cities = [];
-      const containsMatches: typeof cities = [];
-      const stateMatches: typeof cities = [];
-
-      for (const c of cities) {
-        const cityName = (c.name || c.City || '').toLowerCase();
-        const stateName = (c.State || '').toLowerCase();
-
-        if (cityName === q) {
-          exactMatches.push(c);
-        } else if (cityName.startsWith(q)) {
-          prefixMatches.push(c);
-        } else if (cityName.includes(q)) {
-          containsMatches.push(c);
-        } else if (stateName.startsWith(q) || stateName.includes(q)) {
-          stateMatches.push(c);
-        }
-      }
-
-      const combined = [...exactMatches, ...prefixMatches, ...containsMatches, ...stateMatches];
-      return limit ? combined.slice(0, limit) : combined;
-    }
-
-    return cities;
+    return this.cityCache!.index.search(query, limit, popular);
   }
 
   public async syncCities(): Promise<number> {

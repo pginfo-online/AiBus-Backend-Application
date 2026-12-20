@@ -31,10 +31,10 @@ describe('bookingEvents real-time pub/sub', () => {
   });
 
   it('marks expected terminal statuses so SSE streams close cleanly', () => {
-    for (const status of ['CONFIRMED', 'BOOKING_FAILED', 'CANCELLED', 'REFUNDED']) {
+    for (const status of ['HOLD_FAILED', 'HOLD_EXPIRED', 'CONFIRMED', 'BOOKING_FAILED', 'CANCELLED', 'REFUNDED']) {
       expect(TERMINAL_BOOKING_STATUSES.has(status)).toBe(true);
     }
-    for (const status of ['HELD', 'PAYMENT_PENDING', 'PAYMENT_SUCCESS', 'BOOKING_REQUESTED', 'BOOKING_UNKNOWN']) {
+    for (const status of ['HELD', 'PAYMENT_FAILED', 'PAYMENT_PENDING', 'PAYMENT_SUCCESS', 'BOOKING_REQUESTED', 'BOOKING_UNKNOWN']) {
       expect(TERMINAL_BOOKING_STATUSES.has(status)).toBe(false);
     }
   });

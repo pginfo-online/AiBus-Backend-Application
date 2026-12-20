@@ -48,6 +48,8 @@ export function subscribeBookingStatus(
 }
 
 export const TERMINAL_BOOKING_STATUSES = new Set([
+  'HOLD_EXPIRED',
+  'HOLD_FAILED',
   'CONFIRMED',
   'BOOKING_FAILED',
   'CANCELLED',
