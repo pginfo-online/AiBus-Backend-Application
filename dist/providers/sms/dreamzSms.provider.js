@@ -67,7 +67,7 @@ class DreamzSmsProvider {
                 simulated: true,
             };
         }
-        const requiresHttps = env_1.env.NODE_ENV === 'production';
+        const requiresHttps = env_1.env.NODE_ENV === 'production' && !env_1.env.SMS_ALLOW_INSECURE_HTTP;
         if ((requiresHttps && !env_1.env.SMS_GATEWAY_URL.startsWith('https://')) ||
             !env_1.env.SMS_GATEWAY_MOBILE ||
             !env_1.env.SMS_GATEWAY_PASSWORD ||
@@ -105,10 +105,11 @@ class DreamzSmsProvider {
                 const isSuccess = data?.status === '000' || (typeof data === 'string' && data.trim().toLowerCase() === 'success');
                 if (!isSuccess) {
                     this.smsLogger.warn({ to: this.maskPhone(cleanPhone), gatewayStatus: data?.status, statusDesc: data?.statusdesc }, 'SMS gateway rejected message dispatch');
-                    return {
-                        success: false,
-                        statusDesc: data?.statusdesc || 'Gateway delivery rejected',
-                    };
+                    throw new errors_1.AppError({
+                        code: 'SMS_GATEWAY_REJECTED',
+                        message: 'Unable to deliver OTP at this time. Please try again shortly.',
+                        statusCode: 502,
+                    });
                 }
                 this.smsLogger.info({ to: this.maskPhone(cleanPhone), messageId: data?.messageid }, 'SMS OTP dispatched successfully via gateway');
                 return {
@@ -118,6 +119,8 @@ class DreamzSmsProvider {
                 };
             }
             catch (error) {
+                if (error instanceof errors_1.AppError)
+                    throw error;
                 this.smsLogger.error({ to: this.maskPhone(cleanPhone), error: error.message }, 'Failed to send SMS OTP via gateway');
                 throw new errors_1.AppError({
                     code: 'SMS_GATEWAY_ERROR',

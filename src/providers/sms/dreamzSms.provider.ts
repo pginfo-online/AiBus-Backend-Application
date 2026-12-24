@@ -86,7 +86,8 @@ export class DreamzSmsProvider {
       };
     }
 
-    const requiresHttps = env.NODE_ENV === 'production';
+    const requiresHttps =
+      env.NODE_ENV === 'production' && !env.SMS_ALLOW_INSECURE_HTTP;
     if (
       (requiresHttps && !env.SMS_GATEWAY_URL.startsWith('https://')) ||
       !env.SMS_GATEWAY_MOBILE ||
@@ -136,10 +137,11 @@ export class DreamzSmsProvider {
             { to: this.maskPhone(cleanPhone), gatewayStatus: data?.status, statusDesc: data?.statusdesc },
             'SMS gateway rejected message dispatch'
           );
-          return {
-            success: false,
-            statusDesc: data?.statusdesc || 'Gateway delivery rejected',
-          };
+          throw new AppError({
+            code: 'SMS_GATEWAY_REJECTED',
+            message: 'Unable to deliver OTP at this time. Please try again shortly.',
+            statusCode: 502,
+          });
         }
 
         this.smsLogger.info(
@@ -153,6 +155,7 @@ export class DreamzSmsProvider {
           statusDesc: data?.statusdesc || 'success',
         };
       } catch (error: any) {
+        if (error instanceof AppError) throw error;
         this.smsLogger.error(
           { to: this.maskPhone(cleanPhone), error: error.message },
           'Failed to send SMS OTP via gateway'

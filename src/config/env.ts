@@ -98,6 +98,11 @@ const envSchema = z.object({
     if (typeof val === 'string') return val.toLowerCase() === 'true';
     return false;
   }, z.boolean().default(false)),
+  SMS_ALLOW_INSECURE_HTTP: z.preprocess((val) => {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'string') return val.toLowerCase() === 'true';
+    return false;
+  }, z.boolean().default(false)),
 
   // Rate limiting
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
@@ -151,9 +156,9 @@ function loadEnv(): Env {
   if (config.NODE_ENV === 'production' && (
     config.JWT_ACCESS_SECRET === config.JWT_REFRESH_SECRET ||
     [config.JWT_ACCESS_SECRET,config.JWT_REFRESH_SECRET].some(key => key.startsWith('REPLACE_')) ||
-    !config.SMS_GATEWAY_URL.startsWith('https://') ||
+    (!config.SMS_ALLOW_INSECURE_HTTP && !config.SMS_GATEWAY_URL.startsWith('https://')) ||
     [config.SMS_GATEWAY_URL,config.CASHFREE_NOTIFY_URL,config.CASHFREE_RETURN_URL].some(url => url && /(^|\.)example\.com$/.test(new URL(url).hostname))
-  )) throw new Error('Production requires distinct JWT secrets, HTTPS SMS and configured callback endpoints');
+  )) throw new Error('Production requires distinct JWT secrets, HTTPS SMS (unless SMS_ALLOW_INSECURE_HTTP=true) and configured callback endpoints');
   return config;
 }
 

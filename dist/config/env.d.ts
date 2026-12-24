@@ -69,6 +69,7 @@ declare const envSchema: z.ZodObject<{
     OTP_RESEND_COOLDOWN_SECONDS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     OTP_LENGTH: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     SMS_SIMULATE: z.ZodPreprocess<z.ZodDefault<z.ZodBoolean>, unknown>;
+    SMS_ALLOW_INSECURE_HTTP: z.ZodPreprocess<z.ZodDefault<z.ZodBoolean>, unknown>;
     RATE_LIMIT_WINDOW_MS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     RATE_LIMIT_MAX_REQUESTS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     AUTH_RATE_LIMIT_WINDOW_MS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
@@ -123,6 +124,7 @@ export declare const env: {
     OTP_RESEND_COOLDOWN_SECONDS: number;
     OTP_LENGTH: number;
     SMS_SIMULATE: boolean;
+    SMS_ALLOW_INSECURE_HTTP: boolean;
     RATE_LIMIT_WINDOW_MS: number;
     RATE_LIMIT_MAX_REQUESTS: number;
     AUTH_RATE_LIMIT_WINDOW_MS: number;
