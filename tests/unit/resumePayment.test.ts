@@ -25,11 +25,11 @@ vi.mock("../../src/modules/tickets/tickets.service", () => ({
 vi.mock("../../src/infrastructure/queues", () => ({ addJob: vi.fn() }));
 import { PaymentsService } from "../../src/modules/payments/payments.service";
 
-const request = { bookingId: "booking", gateway: "RAZORPAY" as const };
+const request = { bookingId: "booking", gateway: "CASHFREE" as const };
 const identity = { merchantTxnId: "transaction", gatewayOrderId: "order_test" };
 const pending = {
   ...identity,
-  gateway: "RAZORPAY",
+  gateway: "CASHFREE",
   createdAt: new Date(),
   metadata: { sdkPayload: { order_id: "order_test" } },
 };
@@ -49,7 +49,7 @@ beforeEach(() => {
   });
   db.payment.findFirst.mockResolvedValue(pending);
 });
-describe("resume an existing Razorpay order", () => {
+describe("resume an existing Cashfree order", () => {
   it("returns the original order and payload", async () => {
     const result = await service.createPaymentIntent(
       request,

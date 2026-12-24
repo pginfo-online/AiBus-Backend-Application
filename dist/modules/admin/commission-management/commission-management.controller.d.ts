@@ -5,6 +5,7 @@ export declare class CommissionManagementController {
     private constructor();
     static getInstance(): CommissionManagementController;
     listRules: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    listSnapshots: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     createRule: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     updateRule: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     toggleRuleStatus: (req: Request, res: Response, next: NextFunction) => Promise<void>;

@@ -8,7 +8,7 @@ import { getRedisClient } from '../../../infrastructure/redis';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError, ConflictError } from '../../../shared/errors';
 import { RedisPrefix } from '../../../shared/constants';
-import { buildPagination, PaginatedResult } from '../admin.utils';
+import { buildDateFilter, buildPagination, buildPaginationMeta, PaginatedResult } from '../admin.utils';
 import { ListCitiesQuery, CreateCityInput, UpdateCityInput } from './city-management.validation';
 import { CitiesService } from '../../cities/cities.service';
 
@@ -37,7 +37,8 @@ export class CityManagementService {
    */
   public async listCities(query: ListCitiesQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -52,8 +53,17 @@ export class CityManagementService {
       where.state = { contains: query.state, mode: 'insensitive' };
     }
 
+    if (query.providerName) {
+      where.providerName = { contains: query.providerName, mode: 'insensitive' };
+    }
+
     if (query.active !== undefined) {
       where.active = query.active;
+    }
+
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) {
+      Object.assign(where, dateFilter);
     }
 
     const orderBy: any = {};
@@ -73,18 +83,9 @@ export class CityManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
-
     return {
       items: cities,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 

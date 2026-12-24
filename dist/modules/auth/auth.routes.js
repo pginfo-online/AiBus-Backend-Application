@@ -15,7 +15,7 @@ authRouter.post('/otp/verify', middleware_1.authRateLimiter, (0, middleware_1.va
 authRouter.post('/register', middleware_1.authRateLimiter, (0, middleware_1.validate)({ body: auth_validation_1.registerSchema }), controller.register);
 authRouter.post('/login', middleware_1.authRateLimiter, (0, middleware_1.validate)({ body: auth_validation_1.loginSchema }), controller.login);
 // Session lifecycle endpoints — use general API rate limiter so active sessions are never throttled on refresh/logout
-authRouter.post('/refresh', middleware_1.apiRateLimiter, controller.refreshToken);
-authRouter.post('/logout', middleware_1.apiRateLimiter, controller.logout);
+authRouter.post('/refresh', controller.refreshToken);
+authRouter.post('/logout', controller.logout);
 exports.default = authRouter;
 //# sourceMappingURL=auth.routes.js.map

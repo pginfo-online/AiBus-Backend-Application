@@ -147,7 +147,7 @@ export class GdsTransactionClient {
           HoldId: parsedHoldId,
         };
 
-        this.txLogger.info({ payload }, 'Calling Mantis GDS POST /ota/BookSeats');
+        this.txLogger.info('Calling Mantis GDS POST /ota/BookSeats');
         const response = await this.client.post<any>('/ota/BookSeats', payload);
         const raw = response.data;
         const data = raw?.data || raw;
@@ -181,7 +181,7 @@ export class GdsTransactionClient {
           HoldId: parsedHoldId,
         };
 
-        this.txLogger.info({ payload }, 'Calling Mantis GDS POST /ota/bookingstatusv2');
+        this.txLogger.info('Calling Mantis GDS POST /ota/bookingstatusv2');
         const response = await this.client.post<any>('/ota/bookingstatusv2', payload);
         const raw = response.data;
         const data = raw?.data || raw;
@@ -227,7 +227,7 @@ export class GdsTransactionClient {
           params.pnrNo = cleanPnrNo;
         }
 
-        this.txLogger.info({ params }, 'Calling Mantis GDS GET /ota/IsCancellable');
+        this.txLogger.info('Calling Mantis GDS GET /ota/IsCancellable');
         const response = await this.client.get<any>('/ota/IsCancellable', {
           params,
         });
@@ -263,7 +263,7 @@ export class GdsTransactionClient {
           Message: data?.Message || data?.message || (isCancellableBool ? 'Cancellability checked successfully' : 'Ticket is not cancellable under operator policy'),
         };
       } catch (err: any) {
-        this.txLogger.error({ err: err.message, ticketNo, seatNos, pnrNo }, 'GDS IsCancellable failed');
+        this.txLogger.error({ err: err.message }, 'GDS IsCancellable failed');
         throw err;
       }
     });
@@ -286,7 +286,7 @@ export class GdsTransactionClient {
           payload.PNRNo = cleanPnr;
         }
 
-        this.txLogger.info({ payload }, 'Calling Mantis GDS POST /ota/CancelSeats');
+        this.txLogger.info('Calling Mantis GDS POST /ota/CancelSeats');
         const response = await this.client.post<any>('/ota/CancelSeats', payload);
         const raw = response.data;
         const data = raw?.data || raw;
@@ -295,6 +295,7 @@ export class GdsTransactionClient {
         const explicitStatus = data?.Status ?? data?.status;
         const explicitFailure =
           raw?.success === false ||
+          (explicitStatus !== undefined && Number(explicitStatus) !== 1) ||
           explicitStatus === 0 ||
           explicitStatus === '0' ||
           explicitStatus === -1 ||
@@ -310,7 +311,7 @@ export class GdsTransactionClient {
             data?.RefundAmount !== undefined ||
             data?.refundAmount !== undefined);
 
-        if (!isSuccess || !Number.isFinite(refundAmt) || refundAmt < 0) {
+        if (!isSuccess || (data?.RefundAmount ?? data?.refundAmount) == null || !Number.isFinite(refundAmt) || refundAmt < 0) {
           const errMsg = data?.Message || data?.message || data?.Error?.Msg || data?.Error?.msg || 'Failed to cancel seats with provider';
           throw new ProviderError('GDS', errMsg);
         }
@@ -333,7 +334,7 @@ export class GdsTransactionClient {
           Message: data?.Message || data?.message || 'Seats cancelled successfully',
         };
       } catch (err: any) {
-        this.txLogger.error({ err: err.message, request }, 'GDS CancelSeats failed');
+        this.txLogger.error({ err: err.message }, 'GDS CancelSeats failed');
         throw err;
       }
     });
@@ -342,7 +343,7 @@ export class GdsTransactionClient {
   public async getBookingDetails(pnr: string, ticketNo: string): Promise<GdsBookingDetailsResponse> {
     return this.circuitBreaker.execute(async () => {
       try {
-        this.txLogger.info({ pnr, ticketNo }, 'Calling Mantis GDS GET /ota/BookingDetails');
+        this.txLogger.info('Calling Mantis GDS GET /ota/BookingDetails');
         const response = await this.client.get<any>('/ota/BookingDetails', {
           params: { PNR: String(pnr), TicketNo: String(ticketNo) },
         });
@@ -350,7 +351,7 @@ export class GdsTransactionClient {
         const data = raw?.data || raw;
         return data;
       } catch (err: any) {
-        this.txLogger.error({ err: err.message, pnr, ticketNo }, 'GDS BookingDetails failed');
+        this.txLogger.error({ err: err.message }, 'GDS BookingDetails failed');
 
         throw err;
       }

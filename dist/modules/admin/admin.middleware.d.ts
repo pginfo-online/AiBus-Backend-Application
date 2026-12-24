@@ -19,5 +19,5 @@ export declare function adminAudit(moduleName: string): (req: Request, res: Resp
  * Composite middleware: enforces that the user is authenticated AND has an admin role.
  * Use this at the top-level admin router to DRY up individual route definitions.
  */
-export declare function requireAdmin(req: Request, _res: Response, next: NextFunction): void;
+export declare function requireAdmin(req: Request, _res: Response, next: NextFunction): Promise<void>;
 //# sourceMappingURL=admin.middleware.d.ts.map

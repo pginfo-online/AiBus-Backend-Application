@@ -63,7 +63,6 @@ exports.walletTopupIntentSchema = zod_1.z.object({
 exports.walletTopupVerifySchema = zod_1.z.object({
     merchantTxnId: zod_1.z.string().min(1),
     gatewayOrderId: zod_1.z.string().min(1),
-    gatewayPaymentId: zod_1.z.string().min(1),
-    gatewaySignature: zod_1.z.string().min(1),
+    gatewayPaymentId: zod_1.z.string().regex(/^\d+$/).optional(),
 });
 //# sourceMappingURL=users.validation.js.map

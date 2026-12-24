@@ -7,6 +7,7 @@ import { z } from 'zod';
 export const listAuditLogsQuerySchema = z.object({
   page: z.coerce.number().int().positive().optional().default(1),
   limit: z.coerce.number().int().positive().max(100).optional().default(20),
+  search: z.string().trim().optional(),
   adminId: z.string().uuid().optional(),
   module: z.string().trim().optional(),
   action: z.string().trim().optional(),

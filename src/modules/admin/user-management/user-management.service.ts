@@ -39,6 +39,7 @@ export class UserManagementService {
 
     const dateRange = buildDateRangeFilter({ startDate: query.startDate, endDate: query.endDate });
     if (dateRange) where.createdAt = dateRange;
+    if (query.emailVerified !== undefined) where.emailVerified = query.emailVerified;
 
     if (query.search) {
       where.OR = [
@@ -60,6 +61,9 @@ export class UserManagementService {
           phone: true,
           role: true,
           status: true,
+          walletBalance: true,
+          emailVerified: true,
+          phoneVerified: true,
           createdAt: true,
           updatedAt: true,
           _count: {
@@ -93,6 +97,12 @@ export class UserManagementService {
         phone: true,
         role: true,
         status: true,
+        walletBalance: true,
+        emailVerified: true,
+        phoneVerified: true,
+        dateOfBirth: true,
+        gender: true,
+        state: true,
         createdAt: true,
         updatedAt: true,
         _count: {
@@ -100,7 +110,6 @@ export class UserManagementService {
             bookings: true,
             payments: true,
             walletTransactions: true,
-            notifications: true,
           },
         },
       },
@@ -134,6 +143,7 @@ export class UserManagementService {
 
     return {
       ...user,
+      _count: {...user._count, notifications: await prisma.notification.count({where: {userId}})},
       activity: {
         totalBookings: bookingSummary._count.id,
         totalSpent: bookingSummary._sum.totalFare || 0,
@@ -152,6 +162,8 @@ export class UserManagementService {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundError('User', userId);
 
+    if (['ADMIN','SUPER_ADMIN'].includes(user.role) && adminRole !== UserRole.SUPER_ADMIN)
+      throw new AuthorizationError('Only a super admin can modify administrators');
     // Only SUPER_ADMIN can promote to ADMIN or SUPER_ADMIN
     if (data.role && ['ADMIN', 'SUPER_ADMIN'].includes(data.role)) {
       if (adminRole !== UserRole.SUPER_ADMIN) {
@@ -171,7 +183,7 @@ export class UserManagementService {
       data: {
         ...(data.firstName !== undefined && { firstName: data.firstName }),
         ...(data.lastName !== undefined && { lastName: data.lastName }),
-        ...(data.phone !== undefined && { phone: data.phone }),
+        ...(data.phone !== undefined && data.phone !== user.phone && { phone: data.phone, phoneVerified: false }),
         ...(data.role !== undefined && { role: data.role as any }),
         ...(data.status !== undefined && { status: data.status as any }),
       },
@@ -183,6 +195,12 @@ export class UserManagementService {
         phone: true,
         role: true,
         status: true,
+        walletBalance: true,
+        emailVerified: true,
+        phoneVerified: true,
+        dateOfBirth: true,
+        gender: true,
+        state: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -311,7 +329,7 @@ export class UserManagementService {
         include: {
           seats: true,
           passengers: true,
-          payments: true,
+          payments: {omit: {metadata: true, gatewaySignature: true}},
           ticket: true,
         },
         orderBy: { createdAt: 'desc' },
@@ -337,6 +355,7 @@ export class UserManagementService {
     const [payments, total] = await Promise.all([
       prisma.payment.findMany({
         where: { userId },
+        omit: {metadata: true, gatewaySignature: true},
         orderBy: { createdAt: 'desc' },
         skip: pagination.skip,
         take: pagination.take,

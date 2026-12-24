@@ -13,6 +13,8 @@ export const listTicketsQuerySchema = z.object({
   category: z.string().trim().optional(),
   assignedTo: z.string().uuid().optional(),
   userId: z.string().uuid().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
   sortBy: z.enum(['createdAt', 'priority', 'status', 'updatedAt']).optional().default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
 }).strict();

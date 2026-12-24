@@ -1,0 +1,313 @@
+import { ValidationError } from "../../../shared/errors";
+import axios from "axios";
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import { z } from "zod";
+import { env } from "../../../config/env";
+import type {
+  IPaymentGateway,
+  PaymentIntentParams,
+  PaymentIntentResult,
+  VerifyPaymentParams,
+  PaymentVerificationResult,
+  ProcessRefundParams,
+  RefundResult,
+  WebhookEventNormalized,
+} from "../IPaymentGateway";
+
+const id = z.string().regex(/^[a-zA-Z0-9_-]{3,45}$/);
+const cfId = z
+  .union([z.string().regex(/^\d+$/), z.number().int().positive()])
+  .transform(String);
+const money = z.number().positive().multipleOf(0.01);
+const orderSchema = z.object({
+  order_id: id,
+  order_amount: money,
+  order_currency: z.literal("INR"),
+  order_status: z.string(),
+  payment_session_id: z.string().nullish(),
+  customer_details: z.object({ customer_id: z.string() }),
+  order_tags: z.record(z.string(), z.string()).nullish(),
+});
+const paymentSchema = z.object({
+  order_id: id,
+  cf_payment_id: cfId,
+  payment_status: z.string(),
+  payment_amount: money,
+  payment_currency: z.string(),
+  payment_group: z.string().nullish(),
+  is_captured: z.boolean().optional(),
+});
+const refundSchema = z.object({
+  order_id: id,
+  refund_id: id,
+  cf_refund_id: cfId,
+  cf_payment_id: cfId,
+  refund_amount: money,
+  refund_status: z.string(),
+  refund_currency: z.literal("INR"),
+});
+
+// A stable UUID for each distinct mutation, including retries after an ambiguous timeout.
+function requestKey(operation: string) {
+  const hex = createHash("sha256").update(operation).digest("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    "5" + hex.slice(13, 16),
+    "8" + hex.slice(17, 20),
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+export class CashfreeAdapter implements IPaymentGateway {
+  readonly gatewayName = "CASHFREE" as const;
+  private readonly client = axios.create({
+    baseURL: env.CASHFREE_URL + "/pg",
+    timeout: 8000,
+    maxRedirects: 0,
+    maxContentLength: 1024 * 1024,
+    headers: {
+      "x-client-id": env.CASHFREE_CLIENT_ID,
+      "x-client-secret": env.CASHFREE_CLIENT_SECRET,
+      "x-api-version": env.CASHFREE_API_VERSION,
+    },
+  });
+
+  isConfigured() {
+    return Boolean(env.CASHFREE_CLIENT_ID && env.CASHFREE_CLIENT_SECRET);
+  }
+
+  private async request(
+    path: string,
+    body?: object,
+    key?: string,
+  ): Promise<unknown> {
+    if (!this.isConfigured()) throw new Error("Cashfree is not configured");
+    try {
+      const result = await this.client.request({
+        url: path,
+        method: body ? "POST" : "GET",
+        data: body,
+        headers: key ? { "x-idempotency-key": requestKey(key) } : undefined,
+      });
+      return result.data;
+    } catch (err) {
+      // Axios errors can include the entire request, including merchant secrets.
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 409 && key && body)
+        return this.request(path + "/" + id.parse(key));
+      throw new Error(
+        "Cashfree request failed (" + (status ?? "transport") + ")",
+      );
+    }
+  }
+
+  async createPaymentIntent(
+    p: PaymentIntentParams,
+  ): Promise<PaymentIntentResult> {
+    const orderId = id.parse(p.merchantTxnId ?? randomUUID());
+    const phone = (p.customerPhone ?? "")
+      .replace(/\D/g, "")
+      .replace(/^91(?=\d{10}$)/, "");
+    if (
+      !/^\d{10}$/.test(phone) ||
+      p.currency !== "INR" ||
+      money.parse(p.amount) < 1
+    )
+      throw new ValidationError(
+        "Cashfree requires a valid Indian phone number and an INR amount of at least 1",
+      );
+    // Cashfree requires at least 15 minutes. The shorter supplier deadline still controls fulfillment.
+    const order = orderSchema.parse(
+      await this.request(
+        "/orders",
+        {
+          order_id: orderId,
+          order_currency: "INR",
+          order_amount: p.amount,
+          customer_details: { customer_id: p.bookingId, customer_phone: phone },
+          order_meta: {
+            return_url: env.CASHFREE_RETURN_URL || undefined,
+            notify_url: env.CASHFREE_NOTIFY_URL || undefined,
+          },
+          order_tags: p.notes,
+          order_expiry_time: new Date(
+            Math.max(Date.now() + 16 * 60_000, p.expiresAt?.getTime() ?? 0),
+          ).toISOString(),
+        },
+        orderId,
+      ),
+    );
+    if (
+      order.order_id !== orderId ||
+      order.order_status !== "ACTIVE" ||
+      order.order_amount !== p.amount ||
+      order.customer_details.customer_id !== p.bookingId ||
+      !order.payment_session_id
+    )
+      throw new Error("Unexpected Cashfree order");
+    return {
+      gateway: this.gatewayName,
+      merchantTxnId: orderId,
+      gatewayOrderId: orderId,
+      amount: p.amount,
+      currency: "INR",
+      paymentUrl: p.isTopup
+        ? undefined
+        : "/api/" + env.API_VERSION + "/payments/checkout/" + orderId,
+      sdkPayload: {
+        orderId,
+        paymentSessionId: order.payment_session_id,
+        environment:
+          env.CASHFREE_URL === "https://api.cashfree.com"
+            ? "production"
+            : "sandbox",
+      },
+      expiresAt: p.expiresAt,
+    };
+  }
+
+  async verifyPayment(
+    p: VerifyPaymentParams,
+  ): Promise<PaymentVerificationResult> {
+    const orderId = id.parse(p.merchantTxnId);
+    if (p.gatewayOrderId !== orderId) throw new Error("Order mismatch");
+    const path = "/orders/" + orderId;
+    const order = orderSchema.parse(await this.request(path));
+    if (
+      order.order_id !== orderId ||
+      (p.customerId &&
+        (order.customer_details.customer_id !== p.customerId ||
+          order.order_tags?.purpose !== "CUSTOMER_WALLET_TOPUP" ||
+          order.order_tags.userId !== p.customerId))
+    )
+      throw new Error("Order binding mismatch");
+    const base = {
+      gateway: this.gatewayName,
+      merchantTxnId: orderId,
+      gatewayOrderId: orderId,
+    };
+    // Failed or abandoned attempts can be followed by success on the same order.
+    if (order.order_status !== "PAID")
+      return {
+        ...base,
+        success: false,
+        status: ["EXPIRED", "TERMINATED"].includes(order.order_status)
+          ? "FAILED"
+          : "PENDING",
+      };
+    const attempts = z
+      .array(paymentSchema)
+      .parse(await this.request(path + "/payments"));
+    const payment = attempts.find(
+      (a) =>
+        a.order_id === orderId &&
+        a.payment_status === "SUCCESS" &&
+        a.is_captured !== false &&
+        a.payment_currency === "INR" &&
+        a.payment_amount === order.order_amount &&
+        (!p.gatewayPaymentId || a.cf_payment_id === p.gatewayPaymentId),
+    );
+    if (!payment) return { ...base, success: false, status: "PENDING" };
+    return {
+      ...base,
+      success: true,
+      status: "SUCCESS",
+      gatewayPaymentId: payment.cf_payment_id,
+      amount: payment.payment_amount,
+      paymentMethod: payment.payment_group ?? undefined,
+    };
+  }
+
+  async processRefund(p: ProcessRefundParams): Promise<RefundResult> {
+    const orderId = id.parse(p.originalMerchantTxnId);
+    const refundId = id.parse(p.merchantRefundId.replace(/-/g, ""));
+    const path = "/orders/" + orderId + "/refunds";
+    const result = refundSchema.parse(
+      p.gatewayRefundId
+        ? await this.request(path + "/" + refundId)
+        : await this.request(
+            path,
+            {
+              refund_id: refundId,
+              refund_amount: money.parse(p.amount),
+              refund_note: p.reason,
+            },
+            refundId,
+          ),
+    );
+    if (
+      result.order_id !== orderId ||
+      result.cf_payment_id !== p.gatewayPaymentId ||
+      result.refund_id !== refundId ||
+      result.refund_amount !== p.amount ||
+      (p.gatewayRefundId && result.cf_refund_id !== p.gatewayRefundId)
+    )
+      throw new Error("Refund binding mismatch");
+    const success = result.refund_status === "SUCCESS";
+    return {
+      gateway: this.gatewayName,
+      gatewayRefundId: result.cf_refund_id,
+      success,
+      code: success
+        ? "SUCCESS"
+        : ["PENDING", "ONHOLD", "IN_PROGRESS"].includes(result.refund_status)
+          ? "REFUND_PENDING"
+          : "REFUND_FAILED",
+    };
+  }
+
+  verifyWebhookSignature(
+    raw: string,
+    headers: Record<string, string | string[] | undefined>,
+  ) {
+    const timestamp = headers["x-webhook-timestamp"],
+      signature = headers["x-webhook-signature"];
+    if (
+      !env.CASHFREE_CLIENT_SECRET ||
+      !raw ||
+      typeof timestamp !== "string" ||
+      !/^\d{13}$/.test(timestamp) ||
+      typeof signature !== "string"
+    )
+      return false;
+    const expected = createHmac("sha256", env.CASHFREE_CLIENT_SECRET)
+      .update(timestamp)
+      .update(raw)
+      .digest("base64");
+    return (
+      Buffer.byteLength(signature) === expected.length &&
+      timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    );
+  }
+
+  parseWebhookPayload(raw: string): WebhookEventNormalized {
+    const event = JSON.parse(raw);
+    const eventType = String(event?.type);
+    const base = { gateway: this.gatewayName, eventType, rawPayload: event };
+    if (eventType !== "PAYMENT_SUCCESS_WEBHOOK")
+      return { ...base, merchantTxnId: "", eventId: "", status: "IGNORED" };
+    const orderId = id.parse(event.data.order.order_id);
+    const payment = event.data.payment;
+    const paymentId = cfId.parse(payment.cf_payment_id);
+    if (
+      payment.payment_status !== "SUCCESS" ||
+      payment.payment_currency !== "INR"
+    )
+      throw new Error("Unexpected payment webhook");
+    return {
+      ...base,
+      eventId: "cashfree-success-" + paymentId,
+      merchantTxnId: orderId,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: paymentId,
+      status: "SUCCESS",
+      amount: money.parse(payment.payment_amount),
+    };
+  }
+}

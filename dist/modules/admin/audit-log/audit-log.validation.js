@@ -8,6 +8,7 @@ const zod_1 = require("zod");
 exports.listAuditLogsQuerySchema = zod_1.z.object({
     page: zod_1.z.coerce.number().int().positive().optional().default(1),
     limit: zod_1.z.coerce.number().int().positive().max(100).optional().default(20),
+    search: zod_1.z.string().trim().optional(),
     adminId: zod_1.z.string().uuid().optional(),
     module: zod_1.z.string().trim().optional(),
     action: zod_1.z.string().trim().optional(),

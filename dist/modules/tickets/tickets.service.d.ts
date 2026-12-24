@@ -8,7 +8,7 @@ export declare class TicketsService {
         bookingId: string;
         ticketNumber: string | null;
         pnrNumber: string | null;
-        status: import(".prisma/client").$Enums.BookingStatus;
+        status: import("@prisma/client").$Enums.BookingStatus;
         pdfUrl: string | null;
         generatedAt: Date;
         booking: {
@@ -26,7 +26,7 @@ export declare class TicketsService {
                 column: number;
             }[];
             ticket: {
-                status: import(".prisma/client").$Enums.TicketStatus;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
                 ticketNumber: string;
                 pnrNumber: string;
@@ -34,14 +34,14 @@ export declare class TicketsService {
                 generatedAt: Date;
             } | null;
             payments: {
-                status: import(".prisma/client").$Enums.PaymentStatus;
+                status: import("@prisma/client").$Enums.PaymentStatus;
                 id: string;
+                merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
-                merchantTxnId: string;
             }[];
             cancellations: {
-                status: import(".prisma/client").$Enums.CancellationStatus;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
                 createdAt: Date;
                 lastError: string | null;
@@ -50,11 +50,11 @@ export declare class TicketsService {
                 refundAmount: import("@prisma/client/runtime/library").Decimal;
             }[];
             refunds: {
-                status: import(".prisma/client").$Enums.RefundStatus;
+                status: import("@prisma/client").$Enums.RefundStatus;
                 id: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
-                destination: import(".prisma/client").$Enums.RefundDestination;
                 completedAt: Date | null;
+                destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
             passengers: {
                 name: string;
@@ -72,7 +72,7 @@ export declare class TicketsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -122,7 +122,7 @@ export declare class TicketsService {
         bookingId: string;
         ticketNumber: string | null;
         pnrNumber: string | null;
-        status: import(".prisma/client").$Enums.BookingStatus;
+        status: import("@prisma/client").$Enums.BookingStatus;
         pdfUrl: string | null;
         generatedAt: Date;
         booking: {
@@ -140,7 +140,7 @@ export declare class TicketsService {
                 column: number;
             }[];
             ticket: {
-                status: import(".prisma/client").$Enums.TicketStatus;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
                 ticketNumber: string;
                 pnrNumber: string;
@@ -148,14 +148,14 @@ export declare class TicketsService {
                 generatedAt: Date;
             } | null;
             payments: {
-                status: import(".prisma/client").$Enums.PaymentStatus;
+                status: import("@prisma/client").$Enums.PaymentStatus;
                 id: string;
+                merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
-                merchantTxnId: string;
             }[];
             cancellations: {
-                status: import(".prisma/client").$Enums.CancellationStatus;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
                 createdAt: Date;
                 lastError: string | null;
@@ -164,11 +164,11 @@ export declare class TicketsService {
                 refundAmount: import("@prisma/client/runtime/library").Decimal;
             }[];
             refunds: {
-                status: import(".prisma/client").$Enums.RefundStatus;
+                status: import("@prisma/client").$Enums.RefundStatus;
                 id: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
-                destination: import(".prisma/client").$Enums.RefundDestination;
                 completedAt: Date | null;
+                destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
             passengers: {
                 name: string;
@@ -186,7 +186,7 @@ export declare class TicketsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -231,7 +231,7 @@ export declare class TicketsService {
             cancelledAt: Date | null;
         };
     }>;
-    generateTicketPdfBuffer(identifier: string, userId?: string): Promise<{
+    generateTicketPdfBuffer(identifier: string, userId?: string, allowTicketId?: boolean): Promise<{
         buffer: Buffer<ArrayBufferLike>;
         fileName: string;
     }>;

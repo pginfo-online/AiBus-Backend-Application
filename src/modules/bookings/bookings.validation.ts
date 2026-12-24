@@ -38,8 +38,8 @@ export const createBookingSchema = z.object({
 });
 
 export const createCheckoutSessionSchema = createBookingSchema.extend({
-  gateway: z.enum(['RAZORPAY', 'AUTO']).default('RAZORPAY').optional(),
-  paymentMode: z.string().optional(),
+  gateway: z.enum(['CASHFREE', 'AUTO']).default('CASHFREE').optional(),
+  paymentMode: z.enum(['UPI','CARD','NETBANKING','WALLET','ALL']).optional(),
   redirectUrl: z.string().optional(),
 });
 

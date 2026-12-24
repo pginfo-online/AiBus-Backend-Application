@@ -346,13 +346,13 @@ function startHoldExpiryWorker() {
 }
 /**
  * 3. Refund Processing Worker
- * Dispatches refunds to payment gateway (Razorpay) and updates database records
+ * Dispatches refunds to payment gateway (Cashfree) and updates database records
  */
 function startRefundWorker() {
     return (0, queues_1.createWorker)(constants_1.QueueName.REFUND_PROCESSING, async (job) => processRefund(job.data));
 }
 async function processRefund(data) {
-    const { refundId, gatewayPaymentId, merchantTxnId } = data;
+    const { refundId } = data;
     const prisma = (0, database_1.getPrismaClient)();
     workerLogger.info({ refundId }, "Processing refund");
     const refund = await prisma.refund.findUnique({
@@ -363,6 +363,8 @@ async function processRefund(data) {
         workerLogger.warn({ refundId }, "Refund not found, skipping");
         return;
     }
+    if (refund.destination === 'WALLET' || refund.status === client_1.RefundStatus.REVERSED)
+        return;
     if (refund.status === client_1.RefundStatus.COMPLETED) {
         workerLogger.info({ refundId }, "Refund already completed (idempotent)");
         return;
@@ -374,21 +376,22 @@ async function processRefund(data) {
         where: {
             id: refundId,
             updatedAt: refund.updatedAt,
-            status: { not: client_1.RefundStatus.COMPLETED },
+            status: { in: [client_1.RefundStatus.PENDING, client_1.RefundStatus.FAILED, client_1.RefundStatus.PROCESSING] },
+            destination: 'ORIGINAL_PAYMENT_METHOD',
         },
         data: { status: client_1.RefundStatus.PROCESSING, retryCount: { increment: 1 } },
     });
     if (!claim.count)
         return;
-    const originalTxnId = merchantTxnId || refund.payment?.merchantTxnId;
-    const originalPaymentId = gatewayPaymentId || refund.payment?.gatewayPaymentId;
+    const originalTxnId = refund.payment?.merchantTxnId;
+    const originalPaymentId = refund.payment?.gatewayPaymentId;
     const targetGateway = refund.payment?.gateway;
-    if (targetGateway === "RAZORPAY" && originalPaymentId) {
+    if (targetGateway === "CASHFREE" && originalTxnId && originalPaymentId) {
         const merchantRefundId = refundId;
         const orchestrator = payments_1.PaymentOrchestrator.getInstance();
         const refundResult = await orchestrator.processRefund(targetGateway, {
             merchantRefundId,
-            originalMerchantTxnId: originalTxnId || merchantRefundId,
+            originalMerchantTxnId: originalTxnId,
             gatewayPaymentId: originalPaymentId,
             gatewayRefundId: refund.gatewayRefundId ?? undefined,
             amount: Number(refund.amount),
@@ -482,7 +485,7 @@ async function processRefund(data) {
             where: { id: refundId },
             data: { status: client_1.RefundStatus.FAILED },
         });
-        workerLogger.error({ refundId }, "Cannot process refund automatically: original Razorpay payment required");
+        workerLogger.error({ refundId }, "Cannot process refund automatically: original Cashfree payment required");
     }
 }
 /**
@@ -589,7 +592,7 @@ async function scheduleDailyReconciliationJob() {
 }
 /**
  * 7. Payment Reconciliation Worker
- * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ * Verifies pending/disputed payment transactions with Cashfree and triggers confirmation.
  */
 function startPaymentReconciliationWorker() {
     return (0, queues_1.createWorker)(constants_1.QueueName.PAYMENT_RECONCILIATION, async (job) => {

@@ -2,7 +2,7 @@
 // Universal Payment Gateway Interface & Types (AiBus Payment Orchestrator)
 // ---------------------------------------------------------------------------
 
-export type GatewayName = 'RAZORPAY';
+export type GatewayName = 'CASHFREE';
 export type PaymentMethodType = 'UPI' | 'CARD' | 'NETBANKING' | 'WALLET' | 'ALL';
 
 export interface PaymentIntentParams {
@@ -17,6 +17,7 @@ export interface PaymentIntentParams {
   redirectUrl?: string;
   notes?: Record<string, string>;
   isTopup?: boolean;
+  expiresAt?: Date;
   merchantTxnId?: string;
 }
 
@@ -28,7 +29,7 @@ export interface PaymentIntentResult {
   currency: string;
   paymentUrl?: string;       // Web checkout URL or deep link
   upiIntentUrl?: string;     // upi://pay URL for native app launch
-  sdkPayload?: Record<string, unknown>; // Client SDK parameters (Razorpay options)
+  sdkPayload?: Record<string, unknown>; // Client SDK parameters (Cashfree options)
   expiresAt?: Date;
 }
 
@@ -36,7 +37,7 @@ export interface VerifyPaymentParams {
   merchantTxnId: string;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
-  gatewaySignature?: string;
+  customerId?: string;
   rawBody?: string;
 }
 

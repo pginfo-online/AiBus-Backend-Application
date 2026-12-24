@@ -188,6 +188,7 @@ enum TopupStatus {
 // ---------------------------------------------------------------------------
 
 model User {
+  customerTopups CustomerTopup[]
   id                 String             @id @default(uuid()) @db.Uuid
   email              String             @unique
   passwordHash       String             @map("password_hash")
@@ -411,7 +412,7 @@ model Payment {
   amount            Decimal       @db.Decimal(10, 2)
   currency          String        @default("INR")
   status            PaymentStatus @default(PENDING)
-  gateway           String        @default("RAZORPAY")
+  gateway           String        @default("CASHFREE")
   paymentMethod     String?       @map("payment_method")
   gatewayOrderId    String?       @map("gateway_order_id")
   gatewayPaymentId  String?       @map("gateway_payment_id")
@@ -431,6 +432,7 @@ model Payment {
   @@index([bookingId])
   @@index([status])
   @@index([status, nextCheckAt])
+  @@index([gateway, status, nextCheckAt])
   @@index([gatewayOrderId])
   @@index([gatewayPaymentId])
   @@index([gateway, gatewayOrderId])
@@ -1013,7 +1015,7 @@ model WalletTopup {
   agentId          String      @map("agent_id") @db.Uuid
   amount           Decimal     @db.Decimal(10, 2)
   status           TopupStatus @default(INITIATED)
-  gateway          String      @default("RAZORPAY")
+  gateway          String      @default("CASHFREE")
   merchantTxnId    String      @unique @map("merchant_txn_id")
   gatewayOrderId   String?     @map("gateway_order_id")
   gatewayPaymentId String?     @map("gateway_payment_id")
@@ -1027,6 +1029,7 @@ model WalletTopup {
 
   @@index([agentId])
   @@index([status])
+  @@index([gatewayOrderId])
   @@map("wallet_topups")
 }
 
@@ -1091,8 +1094,8 @@ model CommissionSnapshot {
 
 model PaymentGatewayConfig {
   id                  String    @id @default(uuid()) @db.Uuid
-  gateway             String    @unique // "RAZORPAY"
-  name                String    // "Razorpay Payments"
+  gateway             String    @unique // "CASHFREE"
+  name                String    // "Cashfree Payments"
   isEnabled           Boolean   @default(true) @map("is_enabled")
   isPrimary           Boolean   @default(false) @map("is_primary")
   priority            Int       @default(1)
@@ -1125,4 +1128,17 @@ model SavedPassenger {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, createdAt, id])
   @@map("saved_passengers")
+}
+
+model CustomerTopup {
+  merchantTxnId String @id @map("merchant_txn_id")
+  userId String @map("user_id") @db.Uuid
+  amount Decimal @db.Decimal(10,2)
+  gatewayPaymentId String? @unique @map("gateway_payment_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  completedAt DateTime? @map("completed_at")
+  nextCheckAt DateTime @default(now()) @map("next_check_at")
+  user User @relation(fields:[userId],references:[id])
+  @@index([completedAt,nextCheckAt])
+  @@map("customer_topups")
 }

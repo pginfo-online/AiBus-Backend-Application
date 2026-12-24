@@ -20,6 +20,7 @@ describe('booking financial and status boundaries', () => {
   it('reports confirmation and payment states separately', () => {
     expect(paymentOutcome('BOOKING_REQUESTED', 'SUCCESS')).toBe('PENDING');
     expect(paymentOutcome('BOOKING_UNKNOWN', 'SUCCESS')).toBe('BOOKING_UNKNOWN');
+    expect(paymentOutcome('CANCELLED', 'REFUNDED')).toBe('CANCELLED');
     expect(paymentOutcome('CONFIRMED', 'SUCCESS')).toBe('SUCCESS');
     expect(paymentOutcome('BOOKING_FAILED', 'SUCCESS')).toBe('BOOKING_FAILED');
     expect(remainingPaymentStatus(100, 40)).toBe('PARTIALLY_REFUNDED');

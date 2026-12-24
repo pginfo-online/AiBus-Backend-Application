@@ -12,6 +12,7 @@ const db = vi.hoisted(() => {
       findFirst: vi.fn(async () => null),
     },
     booking: {
+      findUnique: vi.fn(async () => ({ ...state.booking, payments: [], holds: [{ expiresAt: new Date(Date.now()+60000) }] })),
       findUniqueOrThrow: vi.fn(async () => state.booking),
       update: vi.fn(async ({ data }: any) => { Object.assign(state.booking, data); return state.booking; }),
       updateMany: vi.fn(async ({ data }: any) => { if (state.booking.status !== 'BOOKING_FAILED') Object.assign(state.booking, data); return { count: 1 }; }),
@@ -34,7 +35,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks(); state.refunds = [];
   state.booking = { id: 'booking', userId: 'owner', status: 'PAYMENT_PENDING', providerHoldId: 'hold', seats: [], passengers: [], refunds: [] };
-  state.payment = { id: 'payment', bookingId: 'booking', merchantTxnId: 'merchant', userId: 'owner', gateway: 'RAZORPAY', gatewayOrderId: 'order_test', amount: 100, status: 'PENDING' };
+  state.payment = { id: 'payment', bookingId: 'booking', merchantTxnId: 'merchant', userId: 'owner', gateway: 'CASHFREE', gatewayOrderId: 'order_test', amount: 100, status: 'PENDING' };
   gateway.verifyPayment.mockResolvedValue({ success: true, amount: 100, gatewayPaymentId: 'pay_test', status: 'SUCCESS' });
 });
 describe('capture recovery without synchronous operator work', () => {

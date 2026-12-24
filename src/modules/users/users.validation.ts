@@ -71,8 +71,7 @@ export const walletTopupIntentSchema = z.object({
 export const walletTopupVerifySchema = z.object({
   merchantTxnId: z.string().min(1),
   gatewayOrderId: z.string().min(1),
-  gatewayPaymentId: z.string().min(1),
-  gatewaySignature: z.string().min(1),
+  gatewayPaymentId: z.string().regex(/^\d+$/).optional(),
 });
 
 export type PassengerInput = z.infer<typeof passengerSchema>;

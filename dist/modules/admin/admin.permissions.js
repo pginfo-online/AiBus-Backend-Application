@@ -30,7 +30,6 @@ exports.AdminPermission = {
     PAYMENTS_LIST: 'payments:list',
     PAYMENTS_VIEW: 'payments:view',
     PAYMENTS_RECONCILE: 'payments:reconcile',
-    PAYMENT_GATEWAYS_MANAGE: 'payments:gateways_manage',
     // Refunds
     REFUNDS_LIST: 'refunds:list',
     REFUNDS_VIEW: 'refunds:view',
@@ -182,7 +181,6 @@ const ROLE_PERMISSIONS = {
         exports.AdminPermission.LEDGER_VIEW,
         exports.AdminPermission.LEDGER_RECONCILE,
         exports.AdminPermission.LEDGER_ADJUST,
-        exports.AdminPermission.PAYMENT_GATEWAYS_MANAGE,
     ]),
     [constants_1.UserRole.SUPER_ADMIN]: new Set(Object.values(exports.AdminPermission)),
 };

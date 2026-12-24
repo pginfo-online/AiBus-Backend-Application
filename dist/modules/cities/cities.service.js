@@ -72,12 +72,21 @@ class CitiesService {
     async getCities(query, limit, popular) {
         if (!this.cityCache || this.cityCache.expiresAt <= Date.now()) {
             this.loadingCities ??= this.loadCities().then((rows) => {
-                this.cityCache = { rows, index: new cityIndex_1.CityIndex(rows), expiresAt: Date.now() + 60_000 };
+                const byId = new Map();
+                for (const row of rows)
+                    if (!byId.has(row.CityId))
+                        byId.set(row.CityId, row);
+                this.cityCache = { rows, byId, index: new cityIndex_1.CityIndex(rows), expiresAt: Date.now() + 60_000 };
                 return rows;
             }).finally(() => { this.loadingCities = undefined; });
             await this.loadingCities;
         }
         return this.cityCache.index.search(query, limit, popular);
+    }
+    async getCityPair(from, to) {
+        await this.getCities();
+        const index = this.cityCache.byId;
+        return [index.get(from), index.get(to)];
     }
     async syncCities() {
         this.citiesLogger.info('Syncing cities from GDS provider...');

@@ -5,6 +5,7 @@
 
 import { Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { ValidationError } from '../../shared/errors';
 
 // ---------------------------------------------------------------------------
 // Pagination
@@ -22,6 +23,8 @@ export interface PaginationMeta {
   totalPages: number;
   hasNext: boolean;
   hasPrev: boolean;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
 }
 
 export interface PaginationResult {
@@ -33,14 +36,7 @@ export interface PaginationResult {
 
 export interface PaginatedResult<T> {
   items: T[];
-  pagination: {
-    total: number;
-    page: number;
-    limit: number;
-    totalPages: number;
-    hasNextPage: boolean;
-    hasPrevPage: boolean;
-  };
+  pagination: PaginationMeta;
 }
 
 /**
@@ -48,8 +44,8 @@ export interface PaginatedResult<T> {
  * Enforces sane defaults and max limits for security.
  */
 export function buildPagination(input: PaginationInput): PaginationResult {
-  const page = Math.max(1, input.page || 1);
-  const limit = Math.min(Math.max(1, input.limit || 20), 100); // Max 100 per page
+  const page = Math.max(1, Number(input.page) || 1);
+  const limit = Math.min(Math.max(1, Number(input.limit) || 20), 100);
   const skip = (page - 1) * limit;
   return { skip, take: limit, page, limit };
 }
@@ -61,14 +57,18 @@ export function buildPaginationMeta(
   total: number,
   pagination: PaginationResult
 ): PaginationMeta {
-  const totalPages = Math.ceil(total / pagination.limit);
+  const totalPages = Math.max(1, Math.ceil(total / pagination.limit));
+  const hasNext = pagination.page < Math.ceil(total / pagination.limit);
+  const hasPrev = pagination.page > 1;
   return {
     page: pagination.page,
     limit: pagination.limit,
     total,
-    totalPages,
-    hasNext: pagination.page < totalPages,
-    hasPrev: pagination.page > 1,
+    totalPages: Math.ceil(total / pagination.limit),
+    hasNext,
+    hasPrev,
+    hasNextPage: hasNext,
+    hasPrevPage: hasPrev,
   };
 }
 
@@ -79,6 +79,37 @@ export function buildPaginationMeta(
 export interface DateRangeInput {
   startDate?: string;
   endDate?: string;
+}
+
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Parse a date string into a deterministic Date boundary.
+ * - Date-only strings (`YYYY-MM-DD`) expand to start (`00:00:00.000Z`) or end (`23:59:59.999Z`) of day.
+ * - Full ISO date-time strings preserve their exact instant.
+ */
+export function parseDateBoundary(
+  value: string,
+  boundary: 'start' | 'end'
+): Date {
+  const trimmed = value.trim();
+  let parsed: Date;
+
+  if (DATE_ONLY_REGEX.test(trimmed)) {
+    parsed = new Date(
+      boundary === 'start'
+        ? `${trimmed}T00:00:00.000Z`
+        : `${trimmed}T23:59:59.999Z`
+    );
+  } else {
+    parsed = new Date(trimmed);
+  }
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ValidationError(`Invalid ${boundary}Date format: '${value}'`);
+  }
+
+  return parsed;
 }
 
 /**
@@ -92,13 +123,13 @@ export function buildDateRangeFilter(
 
   const filter: { gte?: Date; lte?: Date } = {};
   if (input.startDate) {
-    filter.gte = new Date(input.startDate);
+    filter.gte = parseDateBoundary(input.startDate, 'start');
   }
   if (input.endDate) {
-    // Set to end of day
-    const end = new Date(input.endDate);
-    end.setHours(23, 59, 59, 999);
-    filter.lte = end;
+    filter.lte = parseDateBoundary(input.endDate, 'end');
+  }
+  if (filter.gte && filter.lte && filter.gte > filter.lte) {
+    throw new ValidationError('startDate cannot be later than endDate');
   }
   return filter;
 }
@@ -111,17 +142,9 @@ export function buildDateFilter(
   endDate?: string,
   field = 'createdAt'
 ): Record<string, { gte?: Date; lte?: Date }> | undefined {
-  if (!startDate && !endDate) return undefined;
-  const filter: { gte?: Date; lte?: Date } = {};
-  if (startDate) {
-    filter.gte = new Date(startDate);
-  }
-  if (endDate) {
-    const end = new Date(endDate);
-    end.setHours(23, 59, 59, 999);
-    filter.lte = end;
-  }
-  return { [field]: filter };
+  const range = buildDateRangeFilter({ startDate, endDate });
+  if (!range) return undefined;
+  return { [field]: range };
 }
 
 // ---------------------------------------------------------------------------

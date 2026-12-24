@@ -1,4 +1,5 @@
 export function paymentOutcome(bookingStatus: string, paymentStatus: string) {
+  if (bookingStatus === "CANCELLED") return "CANCELLED" as const;
   if (bookingStatus === "CONFIRMED") return "SUCCESS" as const;
   if (["BOOKING_FAILED", "REFUND_PENDING", "REFUNDED"].includes(bookingStatus))
     return "BOOKING_FAILED" as const;

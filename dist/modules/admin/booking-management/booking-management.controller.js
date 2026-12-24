@@ -42,7 +42,11 @@ class BookingManagementController {
     cancelBooking = async (req, res, next) => {
         try {
             const booking = await this.service.adminCancelBooking(req.params.id, req.body, req.user.sub);
-            response_1.ApiResponse.success(res, booking, 'Booking cancelled by admin');
+            if (booking.status === 'CANCELLATION_REQUESTED') {
+                res.status(202).json({ success: true, data: booking, message: 'Operator confirmation pending' });
+            }
+            else
+                response_1.ApiResponse.success(res, booking, 'Booking cancelled by admin');
         }
         catch (error) {
             next(error);
@@ -59,7 +63,7 @@ class BookingManagementController {
     };
     getBookingStats = async (req, res, next) => {
         try {
-            const stats = await this.service.getBookingStats();
+            const stats = await this.service.getBookingStats(req.query);
             response_1.ApiResponse.success(res, stats);
         }
         catch (error) {

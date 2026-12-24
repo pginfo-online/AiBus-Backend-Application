@@ -13,7 +13,7 @@ import {
 import { getPrismaClient } from '../../../infrastructure/database';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError, BadRequestError } from '../../../shared/errors';
-import { buildPagination, buildDateFilter, PaginatedResult } from '../admin.utils';
+import { buildPagination, buildPaginationMeta, buildDateFilter, PaginatedResult } from '../admin.utils';
 import { addJob } from '../../../infrastructure/queues';
 import { QueueName } from '../../../shared/constants';
 import {
@@ -37,7 +37,8 @@ export class NotificationManagementService {
    */
   public async listNotifications(query: ListNotificationsQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -59,6 +60,13 @@ export class NotificationManagementService {
 
     if (query.bookingId) {
       where.bookingId = query.bookingId;
+    }
+
+    if (query.search) {
+      where.OR = [
+        { recipient: { contains: query.search, mode: 'insensitive' } },
+        { booking: { bookingNumber: { contains: query.search, mode: 'insensitive' } } },
+      ];
     }
 
     const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
@@ -94,18 +102,9 @@ export class NotificationManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
-
     return {
       items: notifications,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 

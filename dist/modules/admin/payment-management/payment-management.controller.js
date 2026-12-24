@@ -41,7 +41,7 @@ class PaymentManagementController {
     };
     getPaymentStats = async (req, res, next) => {
         try {
-            const stats = await this.service.getPaymentStats();
+            const stats = await this.service.getPaymentStats(req.query);
             response_1.ApiResponse.success(res, stats);
         }
         catch (error) {

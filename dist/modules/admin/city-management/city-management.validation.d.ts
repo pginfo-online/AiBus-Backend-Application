@@ -4,10 +4,13 @@ export declare const listCitiesQuerySchema: z.ZodObject<{
     limit: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
     search: z.ZodOptional<z.ZodString>;
     state: z.ZodOptional<z.ZodString>;
+    providerName: z.ZodOptional<z.ZodString>;
     active: z.ZodPipe<z.ZodOptional<z.ZodEnum<{
         true: "true";
         false: "false";
     }>>, z.ZodTransform<boolean | undefined, "true" | "false" | undefined>>;
+    startDate: z.ZodOptional<z.ZodString>;
+    endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         name: "name";
         createdAt: "createdAt";

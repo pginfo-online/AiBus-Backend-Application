@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.clearAllMocks(); state.operation = null; state.refunds = []; state.balance = 0;
-  state.booking = { id: '00000000-0000-4000-8000-000000000001', userId: 'owner', status: 'CONFIRMED', version: 1, totalFare: 180, walletAmount: 50, bookingNumber: 'BOOK-1', providerTicketNo: 'ticket-old', providerPnrNo: 'pnr-old', seats: [{ seatNo: 'B', fareTotal: 100 }, { seatNo: 'C', fareTotal: 100 }], payments: [{ id: 'pay-1', status: 'SUCCESS', gateway: 'RAZORPAY', amount: 130 }], cancellations: [], refunds: [], ticket: { id: 'ticket' } };
+  state.booking = { id: '00000000-0000-4000-8000-000000000001', userId: 'owner', status: 'CONFIRMED', version: 1, totalFare: 180, walletAmount: 50, bookingNumber: 'BOOK-1', providerTicketNo: 'ticket-old', providerPnrNo: 'pnr-old', seats: [{ seatNo: 'B', fareTotal: 100 }, { seatNo: 'C', fareTotal: 100 }], payments: [{ id: 'pay-1', status: 'SUCCESS', gateway: 'CASHFREE', amount: 130 }], cancellations: [], refunds: [], ticket: { id: 'ticket' } };
   provider.isCancellable.mockResolvedValue({ IsCancellable: true, RefundAmount: 180, ChargeAmt: 20 });
   provider.cancelSeats.mockResolvedValue({ Status: 1, RefundAmount: 180, ChargeAmt: 20 });
 });
@@ -81,7 +81,7 @@ describe('persisted full-ticket cancellation lifecycle', () => {
   });
   it('does not spend duplicate-capture refunds when calculating the legitimate fare refund', async () => {
     state.booking.paidPaymentId = 'pay-1';
-    state.booking.payments.unshift({id:'extra-payment',status:'SUCCESS',gateway:'RAZORPAY',amount:130});
+    state.booking.payments.unshift({id:'extra-payment',status:'SUCCESS',gateway:'CASHFREE',amount:130});
     state.refunds.push({id:'duplicate-refund',amount:130,status:'COMPLETED',destination:'ORIGINAL_PAYMENT_METHOD',paymentId:'extra-payment'});
     state.booking.refunds = state.refunds;
     await service.cancelSeats('BOOK-1', undefined, 'owner');

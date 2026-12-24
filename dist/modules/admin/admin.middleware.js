@@ -72,7 +72,8 @@ function adminAudit(moduleName) {
                 return;
             const prisma = (0, database_1.getPrismaClient)();
             // Extract resource info from route params
-            const resourceId = req.params.id || null;
+            const params = req.params;
+            const resourceId = params.id || params.agentId || params.ruleId || params.key || params.gateway || null;
             const action = `${req.method} ${req.route?.path || req.path}`;
             // Fire-and-forget — don't block the response
             prisma.adminActivityLog
@@ -84,8 +85,8 @@ function adminAudit(moduleName) {
                     resourceType: moduleName,
                     resourceId,
                     details: JSON.parse(JSON.stringify({
-                        body: sanitizeBody(req.body),
-                        query: req.query,
+                        bodyFields: Object.keys(req.body ?? {}),
+                        queryFields: Object.keys(req.query ?? {}),
                         statusCode: res.statusCode,
                     })),
                     ipAddress: getClientIp(req),
@@ -109,7 +110,7 @@ const ADMIN_ROLES = [constants_1.UserRole.SUPPORT, constants_1.UserRole.SUPPORT_
  * Composite middleware: enforces that the user is authenticated AND has an admin role.
  * Use this at the top-level admin router to DRY up individual route definitions.
  */
-function requireAdmin(req, _res, next) {
+async function requireAdmin(req, _res, next) {
     if (!req.user) {
         next(new errors_1.AuthenticationError('Admin authentication required'));
         return;
@@ -119,36 +120,18 @@ function requireAdmin(req, _res, next) {
         next(new errors_1.AuthorizationError('Admin access required'));
         return;
     }
+    const current = await (0, database_1.getPrismaClient)().user.findUnique({
+        where: { id: req.user.sub }, select: { status: true, role: true },
+    });
+    if (current?.status !== 'ACTIVE' || current.role !== req.user.role) {
+        return next(new errors_1.AuthorizationError('Admin access has changed'));
+    }
     next();
 }
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-/**
- * Strip sensitive fields from request body before logging.
- */
-function sanitizeBody(body) {
-    if (!body || typeof body !== 'object')
-        return null;
-    const sensitiveKeys = new Set([
-        'password', 'passwordHash', 'token', 'refreshToken', 'accessToken',
-        'secret', 'clientSecret', 'apiKey', 'cvv', 'cardNumber', 'creditCard',
-    ]);
-    const sanitized = {};
-    for (const [key, value] of Object.entries(body)) {
-        sanitized[key] = sensitiveKeys.has(key.toLowerCase()) ? '[REDACTED]' : value;
-    }
-    return sanitized;
-}
-/**
- * Extract client IP from request, respecting proxy headers.
- */
 function getClientIp(req) {
-    const forwarded = req.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string')
-        return forwarded.split(',')[0].trim();
-    if (Array.isArray(forwarded))
-        return forwarded[0];
-    return req.socket?.remoteAddress || 'unknown';
+    return req.ip || req.socket.remoteAddress || 'unknown';
 }
 //# sourceMappingURL=admin.middleware.js.map

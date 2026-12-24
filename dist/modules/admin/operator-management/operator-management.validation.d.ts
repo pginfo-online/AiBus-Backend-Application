@@ -11,6 +11,8 @@ export declare const listOperatorsQuerySchema: z.ZodObject<{
     }>>;
     city: z.ZodOptional<z.ZodString>;
     state: z.ZodOptional<z.ZodString>;
+    startDate: z.ZodOptional<z.ZodString>;
+    endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         name: "name";
         code: "code";

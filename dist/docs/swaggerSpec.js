@@ -7,7 +7,7 @@ exports.swaggerDocument = {
     info: {
         title: 'AiBus High-Scale Bus Booking API',
         version: '1.0.0',
-        description: 'Production-grade Bus Booking Backend capable of supporting millions of users, high concurrency, large booking volumes, unreliable upstream third-party GDS providers, distributed locking, payment failures, and automated reconciliation.',
+        description: 'AiBus booking, payment and cancellation API. Operator confirmation and payment settlement are separate outcomes.',
         contact: {
             name: 'Engineering Team',
             email: 'engineering@aibus.internal',
@@ -15,8 +15,8 @@ exports.swaggerDocument = {
     },
     servers: [
         {
-            url: 'http://localhost:3000',
-            description: 'Local development server',
+            url: '/',
+            description: 'Current server',
         },
     ],
     components: {
@@ -215,7 +215,7 @@ exports.swaggerDocument = {
         '/api/v1/bookings/checkout-session': {
             post: {
                 summary: 'Create or resume checkout',
-                description: 'Creates the booking and server-owned Razorpay order. Returns data.booking and data.paymentIntent. paymentIntent is null for a fully wallet-funded booking; the client must still fetch the authoritative booking outcome. Never infer operator confirmation from a gateway callback.',
+                description: 'Creates the booking and server-owned Cashfree order. Returns data.booking and data.paymentIntent. paymentIntent is null for a fully wallet-funded booking; the client must still fetch the authoritative booking outcome. Never infer operator confirmation from a gateway callback.',
                 responses: { '201': { description: 'Checkout created or resumed' }, '409': { description: 'Hold is already used or financial preferences differ' } },
             },
         },
@@ -232,19 +232,42 @@ exports.swaggerDocument = {
                 responses: { '200': { description: 'Owned booking summaries and optional next cursor' } },
             },
         },
+        '/api/v1/payments/webhook/cashfree': {
+            post: {
+                summary: 'Receive Cashfree payment events',
+                parameters: ['x-webhook-signature', 'x-webhook-timestamp'].map(name => ({ name, in: 'header', required: true, schema: { type: 'string' } })),
+                description: 'Authenticate the original request bytes and reconcile successful payments with Cashfree. Other event types are acknowledged and ignored.',
+                responses: { '200': { description: 'Processed, duplicate or ignored event' }, '403': { description: 'Invalid signature' } },
+            },
+        },
+        '/api/v1/payments/resume': {
+            post: {
+                summary: 'Resume an active checkout without issuing a new order',
+                requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['bookingId', 'merchantTxnId', 'gatewayOrderId'], properties: {
+                                    bookingId: { type: 'string', format: 'uuid' }, merchantTxnId: { type: 'string' }, gatewayOrderId: { type: 'string' },
+                                } } } } },
+                responses: { '200': { description: 'Original payment session' }, '409': { description: 'Order changed or expired' } },
+            },
+        },
         '/api/v1/payments/intent': {
             post: {
                 summary: 'Create Payment Intent',
+                requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['bookingId'], properties: {
+                                    bookingId: { type: 'string', format: 'uuid' }, gateway: { type: 'string', enum: ['CASHFREE', 'AUTO'] },
+                                } } } } },
                 description: 'Generates merchant transaction ID and initiates payment gateway intent (protected by Idempotency-Key).',
                 responses: {
-                    '201': { description: 'Payment intent created with checkout redirect URL' },
+                    '201': { description: 'Cashfree intent with merchantTxnId, gatewayOrderId, expiresAt, paymentUrl and sdkPayload containing orderId, paymentSessionId and environment' },
                 },
             },
         },
         '/api/v1/payments/verify': {
             post: {
                 summary: 'Verify payment and return current booking outcome',
-                description: 'Checks the server-owned order, signature when supplied, captured currency and amount. Can discover capture from the order after a lost client callback. Persists capture before asynchronous operator confirmation; duplicate calls return current state. data.status describes the booking outcome, data.payment.status describes payment only. PENDING and BOOKING_UNKNOWN are unresolved, not ticket confirmation. Late and duplicate captures are refunded idempotently.',
+                requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['bookingId', 'merchantTxnId'], properties: {
+                                    bookingId: { type: 'string', format: 'uuid' }, merchantTxnId: { type: 'string' }, gatewayOrderId: { type: 'string', description: 'Required for guests' }, gatewayPaymentId: { type: 'string' },
+                                } } } } },
+                description: 'Checks the server-owned order, Cashfree PAID status, successful payment, currency and amount. Can discover capture from the order after a lost client callback. Persists capture before asynchronous operator confirmation; duplicate calls return current state. data.status describes the booking outcome, data.payment.status describes payment only. PENDING and BOOKING_UNKNOWN are unresolved, not ticket confirmation. Late and duplicate captures are refunded idempotently.',
                 responses: {
                     '200': { description: 'Current payment and booking state; confirmation may remain pending' },
                     '400': { description: 'Payment verification failed' },
@@ -266,7 +289,7 @@ exports.swaggerDocument = {
             get: {
                 summary: 'Check Cancellability',
                 description: 'Queries actual operator eligibility for the selected active seats. Refund projection subtracts the proportional offer benefit and respects the amount actually paid.',
-                parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, { name: 'seatNos', in: 'query', description: 'Comma-separated seat numbers; omit for all active seats', schema: { type: 'string' } }],
+                parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
                 responses: {
                     '200': { description: 'Cancellability status and refund projection' },
                 },
@@ -275,8 +298,8 @@ exports.swaggerDocument = {
         '/api/v1/cancellations/{bookingId}': {
             post: {
                 summary: 'Cancel Seats',
-                description: 'Durably records one cancellation before calling the operator. seatNos selects a subset or all active seats. Partial cancellation preserves CONFIRMED with replacement operator identifiers. Full cancellation becomes CANCELLED. Wallet and gateway refunds have independent records and statuses. An ambiguous operator timeout returns 202 and requires reconciliation; retrying does not repeat the external write.',
-                requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { seatNos: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 6 }, reason: { type: 'string', maxLength: 500 }, refundToWallet: { type: 'boolean', default: false } } } } } },
+                description: 'Durably records one cancellation before calling the operator. Only full-ticket cancellation is supported. Omit seatNos. Full cancellation becomes CANCELLED. Wallet and gateway refunds have independent records and statuses. An ambiguous operator timeout returns 202 and requires reconciliation; retrying does not repeat the external write.',
+                requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string', maxLength: 500 }, refundToWallet: { type: 'boolean', default: false } } } } } },
                 parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
                 responses: {
                     '200': { description: 'Cancellation completed and refund queued' },

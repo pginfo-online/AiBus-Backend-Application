@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { PaymentsController } from './payments.controller';
 import { validate, optionalAuth, authenticate, idempotencyMiddleware } from '../../app/middleware';
-import { requireAgentContext, requireAgentKycApproved } from '../agents/agents.middleware';
+import { AgentStaffRole } from '@prisma/client';
+import { requireAgentContext, requireAgentKycApproved, requireAgentRoles } from '../agents/agents.middleware';
 import {
   createPaymentIntentSchema,
   verifyPaymentSchema,
@@ -16,7 +17,9 @@ paymentsRouter.post(
   authenticate,
   requireAgentContext,
   requireAgentKycApproved,
+  requireAgentRoles(AgentStaffRole.OWNER, AgentStaffRole.MANAGER, AgentStaffRole.BOOKING_AGENT),
   idempotencyMiddleware(),
+  validate({body: createPaymentIntentSchema.pick({bookingId: true})}),
   controller.payWithWallet
 );
 
@@ -47,23 +50,18 @@ paymentsRouter.post(
   controller.verifyPayment
 );
 
-// Payment gateway webhook (Razorpay)
+// Payment gateway webhook (Cashfree)
 paymentsRouter.post(
-  '/webhook/razorpay',
-  controller.handleRazorpayWebhook
+  '/webhook/cashfree',
+  controller.handleCashfreeWebhook
 );
-paymentsRouter.post(
-  '/razorpay-webhook',
-  controller.handleRazorpayWebhook
-);
-
 // Payment gateway return/redirect URL handler
 paymentsRouter.get('/redirect', controller.handleRedirect);
 paymentsRouter.post('/redirect', controller.handleRedirect);
 
-// Razorpay Hosted & Mobile Checkout page
+// Cashfree Hosted & Mobile Checkout page
 paymentsRouter.get('/checkout/:merchantTxnId', controller.renderCheckoutPage);
-paymentsRouter.get('/razorpay/checkout/:merchantTxnId', controller.renderCheckoutPage);
+
 
 export { paymentsRouter };
 export default paymentsRouter;

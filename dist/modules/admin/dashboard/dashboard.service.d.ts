@@ -3,6 +3,7 @@ export declare class DashboardService {
     private static instance;
     private constructor();
     static getInstance(): DashboardService;
+    private resolveDateRange;
     /**
      * Platform overview — key metrics at a glance.
      */
@@ -38,7 +39,7 @@ export declare class DashboardService {
         startDate: string;
         endDate: string;
         statusDistribution: {
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             count: number;
         }[];
         trends: {
@@ -63,11 +64,11 @@ export declare class DashboardService {
         startDate: string;
         endDate: string;
         roleDistribution: {
-            role: import(".prisma/client").$Enums.UserRole;
+            role: import("@prisma/client").$Enums.UserRole;
             count: number;
         }[];
         statusDistribution: {
-            status: import(".prisma/client").$Enums.UserStatus;
+            status: import("@prisma/client").$Enums.UserStatus;
             count: number;
         }[];
         registrationTrends: {

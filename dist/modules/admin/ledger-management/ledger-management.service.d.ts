@@ -1,17 +1,24 @@
+import { Prisma } from '@prisma/client';
 import { ListLedgerQuery, ManualAdjustmentBody } from './ledger-management.validation';
 export declare class LedgerManagementService {
     private static instance;
     private constructor();
     static getInstance(): LedgerManagementService;
+    private buildWhere;
     listLedgerEntries(query: ListLedgerQuery): Promise<{
         entries: ({
+            booking: {
+                status: import("@prisma/client").$Enums.BookingStatus;
+                id: string;
+                bookingNumber: string;
+            } | null;
             agent: {
                 email: string;
                 id: string;
                 businessName: string;
             } | null;
         } & {
-            type: import(".prisma/client").$Enums.LedgerEntryType;
+            type: import("@prisma/client").$Enums.LedgerEntryType;
             id: string;
             agentId: string | null;
             idempotencyKey: string | null;
@@ -23,18 +30,30 @@ export declare class LedgerManagementService {
             batchId: string;
             refundId: string | null;
             topupId: string | null;
-            debitAmount: import("@prisma/client/runtime/library").Decimal;
-            creditAmount: import("@prisma/client/runtime/library").Decimal;
+            debitAmount: Prisma.Decimal;
+            creditAmount: Prisma.Decimal;
             postedAt: Date;
             createdBy: string | null;
         })[];
-        pagination: {
-            page: number;
-            limit: number;
-            total: number;
-            totalPages: number;
+        summary: {
+            totalDebit: number;
+            totalCredit: number;
         };
+        pagination: import("../admin.utils").PaginationMeta;
     }>;
+    exportLedgerEntries(query: ListLedgerQuery): Promise<{
+        id: string;
+        batchId: string;
+        type: import("@prisma/client").$Enums.LedgerEntryType;
+        agentName: string;
+        bookingNumber: string;
+        description: string;
+        referenceId: string;
+        debitAmount: number;
+        creditAmount: number;
+        currency: string;
+        postedAt: string;
+    }[]>;
     getReconciliationReport(): Promise<{
         totalAgentsAudited: number;
         matchedAgents: number;
@@ -43,7 +62,7 @@ export declare class LedgerManagementService {
         agents: {
             agentId: string;
             businessName: string;
-            status: import(".prisma/client").$Enums.AgentStatus;
+            status: import("@prisma/client").$Enums.AgentStatus;
             currentBalance: number;
             calculatedBalance: number;
             totalCredits: number;
@@ -63,17 +82,17 @@ export declare class LedgerManagementService {
             createdAt: Date;
             updatedAt: Date;
             agentId: string;
-            cashBalance: import("@prisma/client/runtime/library").Decimal;
-            creditLimit: import("@prisma/client/runtime/library").Decimal;
-            creditUsed: import("@prisma/client/runtime/library").Decimal;
+            cashBalance: Prisma.Decimal;
+            creditLimit: Prisma.Decimal;
+            creditUsed: Prisma.Decimal;
             isFrozen: boolean;
             frozenReason: string | null;
             frozenAt: Date | null;
             frozenBy: string | null;
-            totalTopups: import("@prisma/client/runtime/library").Decimal;
-            totalSpent: import("@prisma/client/runtime/library").Decimal;
-            totalCommission: import("@prisma/client/runtime/library").Decimal;
-            totalRefunds: import("@prisma/client/runtime/library").Decimal;
+            totalTopups: Prisma.Decimal;
+            totalSpent: Prisma.Decimal;
+            totalCommission: Prisma.Decimal;
+            totalRefunds: Prisma.Decimal;
         } | null;
     }>;
 }

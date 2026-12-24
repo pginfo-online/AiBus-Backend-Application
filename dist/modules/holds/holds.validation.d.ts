@@ -14,15 +14,15 @@ export declare const passengerHoldSchema: z.ZodObject<{
 export declare const holdSeatsSchema: z.ZodObject<{
     fromCityId: z.ZodCoercedNumber<unknown>;
     toCityId: z.ZodCoercedNumber<unknown>;
-    journeyDate: z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>;
+    journeyDate: z.ZodPipe<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>, z.ZodISODate>;
     busId: z.ZodCoercedNumber<unknown>;
-    pickupId: z.ZodDefault<z.ZodCoercedString<unknown>>;
-    dropoffId: z.ZodDefault<z.ZodCoercedString<unknown>>;
+    pickupId: z.ZodUnion<[z.ZodString, z.ZodPipe<z.ZodNumber, z.ZodTransform<string, number>>]>;
+    dropoffId: z.ZodUnion<[z.ZodString, z.ZodPipe<z.ZodNumber, z.ZodTransform<string, number>>]>;
     contactInfo: z.ZodObject<{
         customerName: z.ZodDefault<z.ZodString>;
         email: z.ZodString;
-        phone: z.ZodDefault<z.ZodString>;
-        mobile: z.ZodDefault<z.ZodString>;
+        phone: z.ZodString;
+        mobile: z.ZodString;
         state: z.ZodOptional<z.ZodEnum<{
             "Andaman and Nicobar Islands": "Andaman and Nicobar Islands";
             "Andhra Pradesh": "Andhra Pradesh";

@@ -5,6 +5,7 @@ export declare class LedgerManagementController {
     private constructor();
     static getInstance(): LedgerManagementController;
     listLedgerEntries: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    exportLedgerEntries: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     getReconciliationReport: (_req: Request, res: Response, next: NextFunction) => Promise<void>;
     createManualAdjustment: (req: Request, res: Response, next: NextFunction) => Promise<void>;
 }

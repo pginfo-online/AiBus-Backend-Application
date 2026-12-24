@@ -6,7 +6,7 @@ export declare class PaymentsController {
     payWithWallet: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     resumePayment: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     verifyPayment: (req: Request, res: Response, next: NextFunction) => Promise<void>;
-    handleRazorpayWebhook: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    handleCashfreeWebhook: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     handleRedirect: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     renderCheckoutPage: (req: Request, res: Response, next: NextFunction) => Promise<void>;
 }

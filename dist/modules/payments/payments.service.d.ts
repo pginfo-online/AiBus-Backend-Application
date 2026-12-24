@@ -2,7 +2,6 @@ import { CreatePaymentIntentInput, VerifyPaymentInput } from "./payments.validat
 export declare class PaymentsService {
     private static instance;
     private bookingsService;
-    private ticketsService;
     private constructor();
     static getInstance(): PaymentsService;
     createPaymentIntent(input: CreatePaymentIntentInput, userId?: string, resume?: {
@@ -14,12 +13,13 @@ export declare class PaymentsService {
         amount: number;
         currency: string;
         gateway: string;
+        expiresAt: Date;
         paymentUrl: any;
         upiIntentUrl: any;
         gatewayOrderId: string | null;
         sdkPayload: any;
     }>;
-    private createRazorpayIntent;
+    private createCashfreeIntent;
     private recordFailure;
     verifyPayment(input: VerifyPaymentInput, userId?: string, fromWebhook?: boolean, options?: {
         source?: "client" | "webhook" | "recovery";
@@ -27,7 +27,7 @@ export declare class PaymentsService {
         status: "PENDING";
         payment: {
             id: string;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             gateway: string;
             amount: number;
             gatewayPaymentId: string | null;
@@ -37,7 +37,7 @@ export declare class PaymentsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -82,10 +82,10 @@ export declare class PaymentsService {
             cancelledAt: Date | null;
         };
     } | {
-        status: "BOOKING_FAILED" | "BOOKING_UNKNOWN" | "PENDING" | "SUCCESS" | "FAILED";
+        status: "BOOKING_FAILED" | "BOOKING_UNKNOWN" | "CANCELLED" | "PENDING" | "SUCCESS" | "FAILED";
         payment: {
             id: string;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             gateway: string;
             amount: number;
             gatewayPaymentId: string | null;
@@ -105,7 +105,7 @@ export declare class PaymentsService {
                 column: number;
             }[];
             ticket: {
-                status: import(".prisma/client").$Enums.TicketStatus;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
@@ -119,21 +119,21 @@ export declare class PaymentsService {
             } | null;
             refunds: {
                 userId: string | null;
-                status: import(".prisma/client").$Enums.RefundStatus;
+                status: import("@prisma/client").$Enums.RefundStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
+                amount: import("@prisma/client/runtime/library").Decimal;
+                completedAt: Date | null;
                 idempotencyKey: string | null;
                 bookingId: string;
-                amount: import("@prisma/client/runtime/library").Decimal;
                 reason: string;
                 paymentId: string | null;
                 cancellationId: string | null;
-                destination: import(".prisma/client").$Enums.RefundDestination;
+                destination: import("@prisma/client").$Enums.RefundDestination;
                 gatewayRefundId: string | null;
                 providerRefundRef: string | null;
                 retryCount: number;
-                completedAt: Date | null;
             }[];
             passengers: {
                 name: string;
@@ -151,7 +151,7 @@ export declare class PaymentsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -197,10 +197,10 @@ export declare class PaymentsService {
         };
     }>;
     /**
-     * Razorpay Webhook Ingestion & Processing
-     * Verifies cryptographic HMAC SHA256 signature and processes captured/failed events
+     * Cashfree Webhook Ingestion & Processing
+     * Authenticates the original body and reconciles successful attempts.
      */
-    handleRazorpayWebhook(rawBody: string, headers: Record<string, string | string[] | undefined>): Promise<{
+    handleCashfreeWebhook(rawBody: string, headers: Record<string, string | string[] | undefined>): Promise<{
         status: string;
     }>;
     /**
@@ -231,7 +231,7 @@ export declare class PaymentsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -296,7 +296,7 @@ export declare class PaymentsService {
                 column: number;
             }[];
             ticket: {
-                status: import(".prisma/client").$Enums.TicketStatus;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
@@ -324,7 +324,7 @@ export declare class PaymentsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -372,31 +372,27 @@ export declare class PaymentsService {
             metadata: import("@prisma/client/runtime/library").JsonValue | null;
             userId: string | null;
             attempts: number;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: import("@prisma/client/runtime/library").Decimal;
+            gatewayPaymentId: string | null;
+            nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            nextCheckAt: Date;
-            amount: import("@prisma/client/runtime/library").Decimal;
             currency: string;
             gateway: string;
             paymentMethod: string | null;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
             gatewaySignature: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
         };
         netFarePaid: number;
         commissionEarned: number;
         message?: undefined;
     }>;
-    /**
-     * Generates a mobile-responsive, secure Razorpay Checkout HTML page
-     * Used by mobile apps and web checkouts to render the official Razorpay payment sheet
-     */
-    generateCheckoutHtml(merchantTxnId: string, customRedirectUrl?: string): Promise<string>;
+    generateCheckoutHtml(merchantTxnId: string, nonce: string): Promise<string>;
 }
 //# sourceMappingURL=payments.service.d.ts.map

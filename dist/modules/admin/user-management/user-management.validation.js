@@ -11,6 +11,10 @@ exports.listUsersQuerySchema = zod_1.z.object({
     search: zod_1.z.string().optional(),
     role: zod_1.z.enum(['CUSTOMER', 'SUPPORT_AGENT', 'OPERATOR_AGENT', 'ADMIN', 'SUPER_ADMIN']).optional(),
     status: zod_1.z.enum(['ACTIVE', 'SUSPENDED', 'DEACTIVATED']).optional(),
+    emailVerified: zod_1.z
+        .enum(['true', 'false'])
+        .optional()
+        .transform((val) => (val === undefined ? undefined : val === 'true')),
     sortBy: zod_1.z.enum(['createdAt', 'firstName', 'lastName', 'email', 'role', 'status']).optional().default('createdAt'),
     sortOrder: zod_1.z.enum(['asc', 'desc']).optional().default('desc'),
     startDate: zod_1.z.string().optional(),

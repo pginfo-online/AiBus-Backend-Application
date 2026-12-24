@@ -5,7 +5,7 @@ export declare class ProviderManagementService {
     private readonly logger;
     static getInstance(): ProviderManagementService;
     /**
-     * List all integrated providers with status and aggregate transaction stats
+     * List all integrated providers with status, live balance (GDS), and aggregate transaction stats
      */
     getProviders(): Promise<any[]>;
     /**

@@ -94,4 +94,21 @@ export class ReportController {
       next(error);
     }
   };
+
+  public getCommissionReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const query = req.query as any;
+      const data = await this.service.getCommissionReport(query);
+
+      if (query.format === 'csv') {
+        const headers = ['id', 'bookingNumber', 'agentName', 'operatorName', 'bookingStatus', 'grossFare', 'commissionRate', 'commissionAmt', 'netFare', 'reversedAmt', 'createdAt'];
+        sendCsvResponse(res, `commission-report-${Date.now()}.csv`, headers, data);
+        return;
+      }
+
+      ApiResponse.success(res, data, 'Commission report generated successfully');
+    } catch (error) {
+      next(error);
+    }
+  };
 }

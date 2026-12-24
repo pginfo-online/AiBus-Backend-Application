@@ -20,6 +20,8 @@ export declare const listTicketsQuerySchema: z.ZodObject<{
     category: z.ZodOptional<z.ZodString>;
     assignedTo: z.ZodOptional<z.ZodString>;
     userId: z.ZodOptional<z.ZodString>;
+    startDate: z.ZodOptional<z.ZodString>;
+    endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         status: "status";
         createdAt: "createdAt";

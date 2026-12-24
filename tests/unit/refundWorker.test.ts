@@ -27,8 +27,8 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.clearAllMocks(); state.completed = 100;
-  state.refund = { id: 'refund', bookingId: 'booking', paymentId: 'payment', amount: 40, status: 'PENDING', updatedAt: new Date(0), booking: { status: 'CONFIRMED' }, payment: { id: 'payment', amount: 100, gateway: 'RAZORPAY', gatewayPaymentId: 'pay_test', merchantTxnId: 'merchant' } };
-  gateway.processRefund.mockResolvedValue({ success: true, gateway: 'RAZORPAY', gatewayRefundId: 'rfnd_test' });
+  state.refund = { id: 'refund', bookingId: 'booking', paymentId: 'payment', amount: 40, status: 'PENDING', updatedAt: new Date(0), booking: { status: 'CONFIRMED' }, payment: { id: 'payment', amount: 100, gateway: 'CASHFREE', gatewayPaymentId: 'pay_test', merchantTxnId: 'merchant' } };
+  gateway.processRefund.mockResolvedValue({ success: true, gateway: 'CASHFREE', gatewayRefundId: 'rfnd_test' });
 });
 describe('refund settlement worker', () => {
   it('uses cumulative refunds and retains a partially cancelled confirmed booking', async () => {

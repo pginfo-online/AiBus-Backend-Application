@@ -170,7 +170,16 @@ export class TicketsService {
     if (!booking) throw new NotFoundError("Ticket");
     return this.getTicketByBookingId(booking.id, false, userId);
   }
-  async generateTicketPdfBuffer(identifier: string, userId?: string) {
+  async generateTicketPdfBuffer(identifier: string, userId?: string, allowTicketId = false) {
+    // The short PDF route also accepts a ticket UUID for the signed-in owner.
+    // Guest lookup remains restricted to the original booking reference.
+    if (allowTicketId && userId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(identifier)) {
+      const ticket = await getPrismaClient().ticket.findFirst({
+        where: { id: identifier, booking: { userId } },
+        select: { bookingId: true },
+      });
+      identifier = ticket?.bookingId ?? identifier;
+    }
     const details = await this.getTicketByBookingId(identifier, false, userId);
     if (!details.ticketNumber || !details.pnrNumber)
       throw new NotFoundError("Confirmed operator ticket");

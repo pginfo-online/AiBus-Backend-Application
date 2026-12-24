@@ -4,6 +4,7 @@ exports.CommissionManagementService = void 0;
 const database_1 = require("../../../infrastructure/database");
 const errors_1 = require("../../../shared/errors");
 const client_1 = require("@prisma/client");
+const admin_utils_1 = require("../admin.utils");
 class CommissionManagementService {
     static instance;
     constructor() { }
@@ -15,17 +16,27 @@ class CommissionManagementService {
     }
     async listRules(query) {
         const prisma = (0, database_1.getPrismaClient)();
-        const page = query.page;
-        const limit = query.limit;
-        const skip = (page - 1) * limit;
+        const pagination = (0, admin_utils_1.buildPagination)({ page: query.page, limit: query.limit });
         const where = {};
         if (query.agentId)
             where.agentId = query.agentId;
+        if (query.ruleType)
+            where.ruleType = query.ruleType;
         if (query.operatorName) {
             where.operatorName = { contains: query.operatorName, mode: 'insensitive' };
         }
         if (typeof query.isActive === 'boolean') {
             where.isActive = query.isActive;
+        }
+        const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
+        if (dateRange)
+            where.createdAt = dateRange;
+        if (query.search) {
+            where.OR = [
+                { name: { contains: query.search, mode: 'insensitive' } },
+                { operatorName: { contains: query.search, mode: 'insensitive' } },
+                { agent: { businessName: { contains: query.search, mode: 'insensitive' } } },
+            ];
         }
         const [rules, total] = await Promise.all([
             prisma.commissionRule.findMany({
@@ -36,19 +47,77 @@ class CommissionManagementService {
                     },
                 },
                 orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
-                skip,
-                take: limit,
+                skip: pagination.skip,
+                take: pagination.take,
             }),
             prisma.commissionRule.count({ where }),
         ]);
         return {
             rules,
-            pagination: {
-                page,
-                limit,
-                total,
-                totalPages: Math.ceil(total / limit),
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
+        };
+    }
+    async listSnapshots(query) {
+        const prisma = (0, database_1.getPrismaClient)();
+        const pagination = (0, admin_utils_1.buildPagination)({ page: query.page, limit: query.limit });
+        const where = {};
+        if (query.agentId)
+            where.agentId = query.agentId;
+        if (query.reversedOnly === true)
+            where.reversedAt = { not: null };
+        if (query.reversedOnly === false)
+            where.reversedAt = null;
+        const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
+        if (dateRange)
+            where.createdAt = dateRange;
+        if (query.search) {
+            where.OR = [
+                { agent: { businessName: { contains: query.search, mode: 'insensitive' } } },
+                { booking: { bookingNumber: { contains: query.search, mode: 'insensitive' } } },
+                { booking: { operatorName: { contains: query.search, mode: 'insensitive' } } },
+            ];
+        }
+        const [snapshots, total, aggregates] = await Promise.all([
+            prisma.commissionSnapshot.findMany({
+                where,
+                include: {
+                    agent: { select: { id: true, businessName: true, email: true } },
+                    booking: {
+                        select: {
+                            id: true,
+                            bookingNumber: true,
+                            status: true,
+                            operatorName: true,
+                            fromCityName: true,
+                            toCityName: true,
+                            journeyDate: true,
+                        },
+                    },
+                },
+                orderBy: { createdAt: 'desc' },
+                skip: pagination.skip,
+                take: pagination.take,
+            }),
+            prisma.commissionSnapshot.count({ where }),
+            prisma.commissionSnapshot.aggregate({
+                where,
+                _sum: {
+                    grossFare: true,
+                    commissionAmt: true,
+                    reversalAmt: true,
+                    netFare: true,
+                },
+            }),
+        ]);
+        return {
+            snapshots,
+            summary: {
+                totalGrossFare: Number(aggregates._sum.grossFare ?? 0),
+                totalCommissionAmt: Number(aggregates._sum.commissionAmt ?? 0),
+                totalReversalAmt: Number(aggregates._sum.reversalAmt ?? 0),
+                totalNetFare: Number(aggregates._sum.netFare ?? 0),
             },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
     async createRule(adminId, body) {
@@ -61,10 +130,18 @@ class CommissionManagementService {
                 operatorName: body.operatorName ?? null,
                 fromCityId: body.fromCityId ?? null,
                 toCityId: body.toCityId ?? null,
-                percentage: body.percentage !== undefined && body.percentage !== null ? new client_1.Prisma.Decimal(body.percentage) : null,
-                flatAmount: body.flatAmount !== undefined && body.flatAmount !== null ? new client_1.Prisma.Decimal(body.flatAmount) : null,
-                minFare: body.minFare !== undefined && body.minFare !== null ? new client_1.Prisma.Decimal(body.minFare) : null,
-                maxCommission: body.maxCommission !== undefined && body.maxCommission !== null ? new client_1.Prisma.Decimal(body.maxCommission) : null,
+                percentage: body.percentage !== undefined && body.percentage !== null
+                    ? new client_1.Prisma.Decimal(body.percentage)
+                    : null,
+                flatAmount: body.flatAmount !== undefined && body.flatAmount !== null
+                    ? new client_1.Prisma.Decimal(body.flatAmount)
+                    : null,
+                minFare: body.minFare !== undefined && body.minFare !== null
+                    ? new client_1.Prisma.Decimal(body.minFare)
+                    : null,
+                maxCommission: body.maxCommission !== undefined && body.maxCommission !== null
+                    ? new client_1.Prisma.Decimal(body.maxCommission)
+                    : null,
                 priority: body.priority ?? 0,
                 effectiveFrom: body.effectiveFrom ?? new Date(),
                 effectiveUntil: body.effectiveUntil ?? null,
@@ -101,7 +178,8 @@ class CommissionManagementService {
             data.minFare = body.minFare !== null ? new client_1.Prisma.Decimal(body.minFare) : null;
         }
         if (body.maxCommission !== undefined) {
-            data.maxCommission = body.maxCommission !== null ? new client_1.Prisma.Decimal(body.maxCommission) : null;
+            data.maxCommission =
+                body.maxCommission !== null ? new client_1.Prisma.Decimal(body.maxCommission) : null;
         }
         if (body.priority !== undefined)
             data.priority = body.priority;

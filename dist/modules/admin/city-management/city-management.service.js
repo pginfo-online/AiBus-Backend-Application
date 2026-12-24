@@ -35,7 +35,8 @@ class CityManagementService {
      */
     async listCities(query) {
         const prisma = (0, database_1.getPrismaClient)();
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const where = {};
         if (query.search) {
             where.OR = [
@@ -46,8 +47,15 @@ class CityManagementService {
         if (query.state) {
             where.state = { contains: query.state, mode: 'insensitive' };
         }
+        if (query.providerName) {
+            where.providerName = { contains: query.providerName, mode: 'insensitive' };
+        }
         if (query.active !== undefined) {
             where.active = query.active;
+        }
+        const dateFilter = (0, admin_utils_1.buildDateFilter)(query.startDate, query.endDate, 'createdAt');
+        if (dateFilter) {
+            Object.assign(where, dateFilter);
         }
         const orderBy = {};
         if (query.sortBy) {
@@ -65,17 +73,9 @@ class CityManagementService {
                 orderBy,
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
         return {
             items: cities,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
     /**

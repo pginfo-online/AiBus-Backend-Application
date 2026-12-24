@@ -1,4 +1,4 @@
-import type { ListPaymentsQuery } from './payment-management.validation';
+import type { ListPaymentsQuery, PaymentStatsQuery } from './payment-management.validation';
 import { Prisma } from '@prisma/client';
 export declare class PaymentManagementService {
     private static instance;
@@ -10,31 +10,35 @@ export declare class PaymentManagementService {
     listPayments(query: ListPaymentsQuery): Promise<{
         payments: ({
             booking: {
+                contactPhone: string;
                 contactEmail: string;
-                status: import(".prisma/client").$Enums.BookingStatus;
+                status: import("@prisma/client").$Enums.BookingStatus;
                 id: string;
+                userType: string;
                 bookingNumber: string;
+                fromCityName: string;
+                toCityName: string;
+                operatorName: string;
+                totalFare: Prisma.Decimal;
                 contactName: string;
             };
         } & {
-            metadata: Prisma.JsonValue | null;
             userId: string | null;
             attempts: number;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: Prisma.Decimal;
+            gatewayPaymentId: string | null;
+            nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            nextCheckAt: Date;
-            amount: Prisma.Decimal;
             currency: string;
             gateway: string;
             paymentMethod: string | null;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
-            gatewaySignature: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
         })[];
         pagination: import("../admin.utils").PaginationMeta;
@@ -59,7 +63,7 @@ export declare class PaymentManagementService {
             }[];
             cancellations: {
                 userId: string | null;
-                status: import(".prisma/client").$Enums.CancellationStatus;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
@@ -81,21 +85,21 @@ export declare class PaymentManagementService {
             }[];
             refunds: {
                 userId: string | null;
-                status: import(".prisma/client").$Enums.RefundStatus;
+                status: import("@prisma/client").$Enums.RefundStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
+                amount: Prisma.Decimal;
+                completedAt: Date | null;
                 idempotencyKey: string | null;
                 bookingId: string;
-                amount: Prisma.Decimal;
                 reason: string;
                 paymentId: string | null;
                 cancellationId: string | null;
-                destination: import(".prisma/client").$Enums.RefundDestination;
+                destination: import("@prisma/client").$Enums.RefundDestination;
                 gatewayRefundId: string | null;
                 providerRefundRef: string | null;
                 retryCount: number;
-                completedAt: Date | null;
             }[];
             passengers: {
                 name: string;
@@ -113,7 +117,7 @@ export declare class PaymentManagementService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -158,24 +162,22 @@ export declare class PaymentManagementService {
             cancelledAt: Date | null;
         };
     } & {
-        metadata: Prisma.JsonValue | null;
         userId: string | null;
         attempts: number;
-        status: import(".prisma/client").$Enums.PaymentStatus;
+        status: import("@prisma/client").$Enums.PaymentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
+        merchantTxnId: string;
+        amount: Prisma.Decimal;
+        gatewayPaymentId: string | null;
+        nextCheckAt: Date;
         idempotencyKey: string | null;
         bookingId: string;
-        nextCheckAt: Date;
-        amount: Prisma.Decimal;
         currency: string;
         gateway: string;
         paymentMethod: string | null;
         gatewayOrderId: string | null;
-        gatewayPaymentId: string | null;
-        gatewaySignature: string | null;
-        merchantTxnId: string;
         webhookVerified: boolean;
     }>;
     /**
@@ -184,24 +186,31 @@ export declare class PaymentManagementService {
     reconcilePayment(paymentId: string, adminId: string): Promise<{
         message: string;
         paymentId: string;
-        currentStatus: import(".prisma/client").$Enums.PaymentStatus;
+        currentStatus: import("@prisma/client").$Enums.PaymentStatus;
     }>;
     /**
-     * Payment statistics.
+     * Payment statistics (with optional date range & gateway filter).
      */
-    getPaymentStats(): Promise<{
+    getPaymentStats(query?: PaymentStatsQuery): Promise<{
         statusDistribution: {
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             count: number;
-            totalAmount: number | Prisma.Decimal;
+            totalAmount: number;
         }[];
+        totalPayments: number;
+        totalVolume: number;
+        successCount: number;
+        successVolume: number;
+        failedCount: number;
+        pendingCount: number;
+        refundedCount: number;
         totalSuccessful: {
             count: number;
-            amount: number | Prisma.Decimal;
+            amount: number;
         };
         todaySuccessful: {
             count: number;
-            amount: number | Prisma.Decimal;
+            amount: number;
         };
     }>;
 }

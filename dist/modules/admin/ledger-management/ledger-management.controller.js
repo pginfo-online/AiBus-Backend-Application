@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.LedgerManagementController = void 0;
 const ledger_management_service_1 = require("./ledger-management.service");
 const response_1 = require("../../../shared/utils/response");
+const admin_utils_1 = require("../admin.utils");
 class LedgerManagementController {
     static instance;
     ledgerService;
@@ -20,6 +21,29 @@ class LedgerManagementController {
             const query = req.validatedQuery || req.query;
             const result = await this.ledgerService.listLedgerEntries(query);
             response_1.ApiResponse.success(res, result);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    exportLedgerEntries = async (req, res, next) => {
+        try {
+            const query = req.validatedQuery || req.query;
+            const rows = await this.ledgerService.exportLedgerEntries(query);
+            const headers = [
+                'id',
+                'batchId',
+                'type',
+                'agentName',
+                'bookingNumber',
+                'description',
+                'referenceId',
+                'debitAmount',
+                'creditAmount',
+                'currency',
+                'postedAt',
+            ];
+            (0, admin_utils_1.sendCsvResponse)(res, `ledger-entries-${Date.now()}.csv`, headers, rows);
         }
         catch (error) {
             next(error);

@@ -1,6 +1,7 @@
 import { getPrismaClient } from '../../../infrastructure/database';
 import { NotFoundError, ConflictError, ValidationError } from '../../../shared/errors';
-import { LedgerEntryType } from '@prisma/client';
+import { LedgerEntryType, Prisma } from '@prisma/client';
+import { buildDateRangeFilter, buildPagination, buildPaginationMeta } from '../admin.utils';
 import {
   ListLedgerQuery,
   ManualAdjustmentBody,
@@ -22,46 +23,98 @@ export class LedgerManagementService {
     return LedgerManagementService.instance;
   }
 
-  public async listLedgerEntries(query: ListLedgerQuery) {
-    const prisma = getPrismaClient();
-    const page = query.page;
-    const limit = query.limit;
-    const skip = (page - 1) * limit;
-
-    const where: any = {};
+  private buildWhere(query: ListLedgerQuery): Prisma.LedgerEntryWhereInput {
+    const where: Prisma.LedgerEntryWhereInput = {};
     if (query.agentId) where.agentId = query.agentId;
     if (query.bookingId) where.bookingId = query.bookingId;
     if (query.type) where.type = query.type as LedgerEntryType;
-    if (query.fromDate || query.toDate) {
-      where.postedAt = {};
-      if (query.fromDate) where.postedAt.gte = new Date(query.fromDate);
-      if (query.toDate) where.postedAt.lte = new Date(query.toDate);
+
+    const startDate = query.startDate || query.fromDate;
+    const endDate = query.endDate || query.toDate;
+    const dateRange = buildDateRangeFilter({ startDate, endDate });
+    if (dateRange) {
+      where.postedAt = dateRange;
     }
 
-    const [entries, total] = await Promise.all([
+    if (query.search) {
+      const term = query.search.trim();
+      where.OR = [
+        { description: { contains: term, mode: 'insensitive' } },
+        { referenceId: { contains: term, mode: 'insensitive' } },
+        { batchId: { contains: term, mode: 'insensitive' } },
+        { idempotencyKey: { contains: term, mode: 'insensitive' } },
+        { agent: { businessName: { contains: term, mode: 'insensitive' } } },
+        { booking: { bookingNumber: { contains: term, mode: 'insensitive' } } },
+      ];
+    }
+
+    return where;
+  }
+
+  public async listLedgerEntries(query: ListLedgerQuery) {
+    const prisma = getPrismaClient();
+    const pagination = buildPagination({ page: query.page, limit: query.limit });
+    const where = this.buildWhere(query);
+
+    const [entries, total, totals] = await Promise.all([
       prisma.ledgerEntry.findMany({
         where,
         include: {
           agent: {
             select: { id: true, businessName: true, email: true },
           },
+          booking: {
+            select: { id: true, bookingNumber: true, status: true },
+          },
         },
         orderBy: { postedAt: 'desc' },
-        skip,
-        take: limit,
+        skip: pagination.skip,
+        take: pagination.take,
       }),
       prisma.ledgerEntry.count({ where }),
+      prisma.ledgerEntry.aggregate({
+        where,
+        _sum: { debitAmount: true, creditAmount: true },
+      }),
     ]);
 
     return {
       entries,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
+      summary: {
+        totalDebit: Number(totals._sum.debitAmount ?? 0),
+        totalCredit: Number(totals._sum.creditAmount ?? 0),
       },
+      pagination: buildPaginationMeta(total, pagination),
     };
+  }
+
+  public async exportLedgerEntries(query: ListLedgerQuery) {
+    const prisma = getPrismaClient();
+    const where = this.buildWhere(query);
+
+    const entries = await prisma.ledgerEntry.findMany({
+      where,
+      include: {
+        agent: { select: { businessName: true, email: true } },
+        booking: { select: { bookingNumber: true } },
+      },
+      orderBy: { postedAt: 'desc' },
+      take: 5000,
+    });
+
+    return entries.map((e) => ({
+      id: e.id,
+      batchId: e.batchId,
+      type: e.type,
+      agentName: e.agent?.businessName || 'Platform',
+      bookingNumber: e.booking?.bookingNumber || '',
+      description: e.description,
+      referenceId: e.referenceId || '',
+      debitAmount: Number(e.debitAmount),
+      creditAmount: Number(e.creditAmount),
+      currency: e.currency,
+      postedAt: e.postedAt.toISOString(),
+    }));
   }
 
   public async getReconciliationReport() {
@@ -79,7 +132,6 @@ export class LedgerManagementService {
         const wallet = agent.wallet;
         const currentBalance = wallet ? Number(wallet.cashBalance) : 0;
 
-        // Group entries for this agent
         const entries = await prisma.ledgerEntry.findMany({
           where: { agentId: agent.id },
           select: {
@@ -96,7 +148,6 @@ export class LedgerManagementService {
           const credit = Number(entry.creditAmount);
           const debit = Number(entry.debitAmount);
 
-          // Agent wallet credits
           if (
             entry.type === LedgerEntryType.AGENT_WALLET_TOPUP ||
             entry.type === LedgerEntryType.REFUND_CREDIT ||
@@ -110,7 +161,6 @@ export class LedgerManagementService {
             totalCredits += credit;
           }
 
-          // Agent wallet debits
           if (
             entry.type === LedgerEntryType.AGENT_WALLET_DEBIT ||
             entry.type === LedgerEntryType.CONVENIENCE_FEE_DEBIT
@@ -177,7 +227,6 @@ export class LedgerManagementService {
 
     const idempotencyKey = body.idempotencyKey || `ADJ-${body.agentId}-${Date.now()}`;
 
-    // Verify idempotency
     const existing = await prisma.ledgerEntry.findFirst({
       where: { idempotencyKey: `${idempotencyKey}:agent` },
     });
@@ -220,7 +269,6 @@ export class LedgerManagementService {
         ];
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Update wallet balance with optimistic locking
       const updateData = isCredit
         ? {
             cashBalance: { increment: amount },
@@ -240,7 +288,6 @@ export class LedgerManagementService {
         throw new ConflictError('Concurrent wallet modification detected. Please retry.');
       }
 
-      // 2. Post balanced double-entry ledger batch
       const ledgerData = buildLedgerPostingData({
         agentId: agent.id,
         referenceId: `MANUAL-${adminId}`,

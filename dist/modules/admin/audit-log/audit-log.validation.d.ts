@@ -2,6 +2,7 @@ import { z } from 'zod';
 export declare const listAuditLogsQuerySchema: z.ZodObject<{
     page: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
     limit: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
+    search: z.ZodOptional<z.ZodString>;
     adminId: z.ZodOptional<z.ZodString>;
     module: z.ZodOptional<z.ZodString>;
     action: z.ZodOptional<z.ZodString>;

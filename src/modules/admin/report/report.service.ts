@@ -252,4 +252,44 @@ export class ReportService {
       createdAt: p.createdAt.toISOString(),
     }));
   }
+
+  /**
+   * B2B Commission snapshots report
+   */
+  public async getCommissionReport(query: ReportQuery): Promise<any[]> {
+    const prisma = getPrismaClient();
+    const where: any = {};
+
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) {
+      Object.assign(where, dateFilter);
+    }
+    if (query.operatorName) {
+      where.booking = { operatorName: { contains: query.operatorName, mode: 'insensitive' } };
+    }
+
+    const snapshots = await prisma.commissionSnapshot.findMany({
+      where,
+      include: {
+        agent: { select: { businessName: true, email: true } },
+        booking: { select: { bookingNumber: true, operatorName: true, status: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+    });
+
+    return snapshots.map((s) => ({
+      id: s.id,
+      bookingNumber: s.booking.bookingNumber,
+      agentName: s.agent.businessName,
+      operatorName: s.booking.operatorName,
+      bookingStatus: s.booking.status,
+      grossFare: Number(s.grossFare),
+      commissionRate: Number(s.commissionRate),
+      commissionAmt: Number(s.commissionAmt),
+      netFare: Number(s.netFare),
+      reversedAmt: Number(s.reversalAmt ?? 0),
+      createdAt: s.createdAt.toISOString(),
+    }));
+  }
 }

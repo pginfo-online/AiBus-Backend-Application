@@ -12,6 +12,8 @@ exports.listOperatorsQuerySchema = zod_1.z.object({
     status: zod_1.z.enum(['ACTIVE', 'SUSPENDED', 'PENDING_REVIEW', 'DEACTIVATED']).optional(),
     city: zod_1.z.string().trim().optional(),
     state: zod_1.z.string().trim().optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
     sortBy: zod_1.z.enum(['name', 'code', 'totalBookings', 'totalRevenue', 'createdAt']).optional().default('name'),
     sortOrder: zod_1.z.enum(['asc', 'desc']).optional().default('asc'),
 }).strict();

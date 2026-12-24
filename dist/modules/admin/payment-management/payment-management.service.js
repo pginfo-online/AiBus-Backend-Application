@@ -31,19 +31,40 @@ class PaymentManagementService {
             where.status = query.status;
         if (query.gateway)
             where.gateway = { contains: query.gateway, mode: 'insensitive' };
+        if (query.paymentMethod) {
+            where.paymentMethod = { contains: query.paymentMethod, mode: 'insensitive' };
+        }
+        if (query.webhookVerified !== undefined) {
+            where.webhookVerified = query.webhookVerified;
+        }
+        if (query.userType) {
+            where.booking = { userType: query.userType };
+        }
+        if (query.minAmount !== undefined || query.maxAmount !== undefined) {
+            where.amount = {};
+            if (query.minAmount !== undefined)
+                where.amount.gte = query.minAmount;
+            if (query.maxAmount !== undefined)
+                where.amount.lte = query.maxAmount;
+        }
         const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
         if (dateRange)
             where.createdAt = dateRange;
         if (query.search) {
             where.OR = [
+                { merchantTxnId: { contains: query.search, mode: 'insensitive' } },
                 { gatewayOrderId: { contains: query.search, mode: 'insensitive' } },
                 { gatewayPaymentId: { contains: query.search, mode: 'insensitive' } },
                 { booking: { bookingNumber: { contains: query.search, mode: 'insensitive' } } },
+                { booking: { contactName: { contains: query.search, mode: 'insensitive' } } },
+                { booking: { contactPhone: { contains: query.search } } },
+                { booking: { contactEmail: { contains: query.search, mode: 'insensitive' } } },
             ];
         }
         const [payments, total] = await Promise.all([
             prisma.payment.findMany({
                 where,
+                omit: { metadata: true, gatewaySignature: true },
                 include: {
                     booking: {
                         select: {
@@ -51,6 +72,12 @@ class PaymentManagementService {
                             bookingNumber: true,
                             contactName: true,
                             contactEmail: true,
+                            contactPhone: true,
+                            operatorName: true,
+                            fromCityName: true,
+                            toCityName: true,
+                            totalFare: true,
+                            userType: true,
                             status: true,
                         },
                     },
@@ -70,6 +97,7 @@ class PaymentManagementService {
         const prisma = (0, database_1.getPrismaClient)();
         const payment = await prisma.payment.findUnique({
             where: { id: paymentId },
+            omit: { metadata: true, gatewaySignature: true },
             include: {
                 booking: {
                     include: {
@@ -97,6 +125,7 @@ class PaymentManagementService {
             paymentId,
             bookingId: payment.bookingId,
             gatewayOrderId: payment.gatewayOrderId,
+            merchantTxnId: payment.merchantTxnId,
             initiatedBy: adminId,
             isAdminTriggered: true,
         }, { attempts: 3, backoff: { type: 'exponential', delay: 5000 } });
@@ -120,43 +149,86 @@ class PaymentManagementService {
         };
     }
     /**
-     * Payment statistics.
+     * Payment statistics (with optional date range & gateway filter).
      */
-    async getPaymentStats() {
+    async getPaymentStats(query = {}) {
         const prisma = (0, database_1.getPrismaClient)();
+        const baseWhere = {};
+        if (query.gateway)
+            baseWhere.gateway = { contains: query.gateway, mode: 'insensitive' };
+        const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
+        if (dateRange)
+            baseWhere.createdAt = dateRange;
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
         const [statusCounts, totalSuccess, todaySuccess] = await Promise.all([
             prisma.payment.groupBy({
                 by: ['status'],
                 _count: { id: true },
                 _sum: { amount: true },
+                where: baseWhere,
             }),
             prisma.payment.aggregate({
                 _sum: { amount: true },
                 _count: { id: true },
-                where: { status: 'SUCCESS' },
+                where: { ...baseWhere, status: 'SUCCESS' },
             }),
             prisma.payment.aggregate({
                 _sum: { amount: true },
                 _count: { id: true },
                 where: {
+                    ...(query.gateway ? { gateway: { contains: query.gateway, mode: 'insensitive' } } : {}),
                     status: 'SUCCESS',
-                    createdAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
+                    createdAt: { gte: todayStart },
                 },
             }),
         ]);
+        let totalPayments = 0;
+        let totalVolume = 0;
+        let successCount = 0;
+        let successVolume = 0;
+        let failedCount = 0;
+        let pendingCount = 0;
+        let refundedCount = 0;
+        for (const s of statusCounts) {
+            const cnt = s._count.id;
+            const amt = Number(s._sum.amount || 0);
+            totalPayments += cnt;
+            totalVolume += amt;
+            if (s.status === 'SUCCESS') {
+                successCount += cnt;
+                successVolume += amt;
+            }
+            else if (s.status === 'FAILED' || s.status === 'TIMED_OUT') {
+                failedCount += cnt;
+            }
+            else if (s.status === 'PENDING' || s.status === 'PROCESSING') {
+                pendingCount += cnt;
+            }
+            else if (s.status === 'REFUNDED' || s.status === 'PARTIALLY_REFUNDED') {
+                refundedCount += cnt;
+            }
+        }
         return {
             statusDistribution: statusCounts.map((s) => ({
                 status: s.status,
                 count: s._count.id,
-                totalAmount: s._sum.amount || 0,
+                totalAmount: Number(s._sum.amount || 0),
             })),
+            totalPayments,
+            totalVolume: Math.round(totalVolume * 100) / 100,
+            successCount,
+            successVolume: Math.round(successVolume * 100) / 100,
+            failedCount,
+            pendingCount,
+            refundedCount,
             totalSuccessful: {
                 count: totalSuccess._count.id,
-                amount: totalSuccess._sum.amount || 0,
+                amount: Number(totalSuccess._sum.amount || 0),
             },
             todaySuccessful: {
                 count: todaySuccess._count.id,
-                amount: todaySuccess._sum.amount || 0,
+                amount: Number(todaySuccess._sum.amount || 0),
             },
         };
     }

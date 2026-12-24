@@ -2,7 +2,7 @@ import { z } from 'zod';
 export declare const createPaymentIntentSchema: z.ZodObject<{
     bookingId: z.ZodString;
     gateway: z.ZodDefault<z.ZodEnum<{
-        RAZORPAY: "RAZORPAY";
+        CASHFREE: "CASHFREE";
         AUTO: "AUTO";
     }>>;
     redirectUrl: z.ZodOptional<z.ZodString>;
@@ -19,7 +19,6 @@ export declare const verifyPaymentSchema: z.ZodObject<{
     merchantTxnId: z.ZodString;
     gatewayOrderId: z.ZodOptional<z.ZodString>;
     gatewayPaymentId: z.ZodOptional<z.ZodString>;
-    gatewaySignature: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export type CreatePaymentIntentInput = z.infer<typeof createPaymentIntentSchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;

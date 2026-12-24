@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.recoverTransactions = recoverTransactions;
 exports.startRecoveryLoop = startRecoveryLoop;
@@ -20,7 +53,7 @@ async function recoverTransactions() {
     // bounded scans. The recovery work itself can fan out afterward.
     const payments = await db.payment.findMany({
         where: {
-            gateway: "RAZORPAY",
+            gateway: "CASHFREE",
             status: { in: ["PENDING", "PROCESSING", "FAILED", "TIMED_OUT"] },
             nextCheckAt: { lt: new Date() },
             createdAt: { gt: new Date(Date.now() - 86400000) },
@@ -43,8 +76,8 @@ async function recoverTransactions() {
         where: {
             destination: "ORIGINAL_PAYMENT_METHOD",
             status: { in: ["PENDING", "PROCESSING", "FAILED"] },
-            retryCount: { lt: 10 },
-            payment: { gateway: "RAZORPAY" },
+            OR: [{ retryCount: { lt: 10 } }, { status: 'PROCESSING', gatewayRefundId: { not: null } }],
+            payment: { gateway: "CASHFREE" },
             updatedAt: { lt: cutoff },
         },
         orderBy: { updatedAt: "asc" },
@@ -78,7 +111,36 @@ async function recoverTransactions() {
         take: 10,
         select: { id: true },
     });
+    const recent = { gt: new Date(Date.now() - 86_400_000), lt: cutoff };
+    const customers = await db.customerTopup.findMany({
+        where: { completedAt: null, createdAt: recent, nextCheckAt: { lt: new Date() } },
+        orderBy: { nextCheckAt: 'asc' }, take: 20,
+    });
+    const agents = await db.walletTopup.findMany({
+        where: { gateway: 'CASHFREE', status: { in: ['INITIATED', 'PAYMENT_PENDING'] }, createdAt: recent, updatedAt: { lt: cutoff } },
+        orderBy: { updatedAt: 'asc' }, take: 20,
+    });
     const tasks = [
+        ...customers.map(order => async () => {
+            const claimed = await db.customerTopup.updateMany({
+                where: { merchantTxnId: order.merchantTxnId, nextCheckAt: order.nextCheckAt, completedAt: null },
+                data: { nextCheckAt: new Date(Date.now() + Math.min(3600000, Date.now() - order.createdAt.getTime())) },
+            });
+            if (!claimed.count)
+                return;
+            const { UsersService } = await Promise.resolve().then(() => __importStar(require('../modules/users/users.service')));
+            await UsersService.getInstance().settleWalletTopup(order.merchantTxnId, undefined, undefined, true);
+        }),
+        ...agents.map(order => async () => {
+            const claimed = await db.walletTopup.updateMany({
+                where: { id: order.id, updatedAt: order.updatedAt, status: order.status },
+                data: { updatedAt: new Date() },
+            });
+            if (!claimed.count)
+                return;
+            const { AgentsService } = await Promise.resolve().then(() => __importStar(require('../modules/agents/agents.service')));
+            await AgentsService.getInstance().confirmTopup(order.merchantTxnId, undefined, order.agentId, 'recovery');
+        }),
         ...tickets.map((ticket) => async () => {
             try {
                 await tickets_service_1.TicketsService.getInstance().refreshProviderDetails(ticket.id);
@@ -163,7 +225,7 @@ function startRecoveryLoop() {
             return;
         running = true;
         const lockKey = "lock:recovery_loop";
-        const lockOwner = `worker-${process.pid}`;
+        const lockOwner = crypto.randomUUID();
         let hasLock = true;
         try {
             if ((0, redis_1.isRedisAvailable)()) {

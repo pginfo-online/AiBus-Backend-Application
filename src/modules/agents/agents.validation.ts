@@ -6,7 +6,7 @@ import { z } from 'zod';
 export const registerAgentSchema = z.object({
   businessName: z.string().min(2).max(200),
   contactPersonName: z.string().min(2).max(100),
-  email: z.string().email(),
+  email: z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
   phone: z.string().regex(/^\+?[0-9]{10,15}$/, 'Invalid phone number'),
   password: z.string().min(8).max(64),
   businessAddress: z.string().min(5).max(500),
@@ -50,7 +50,7 @@ export const submitKycDocSchema = z.object({
     'OWNER_IDENTITY',
     'CANCELLED_CHEQUE',
   ]),
-  fileUrl: z.string().url(),
+  fileUrl: z.url({ protocol: /^https$/ }).max(2048),
   storageKey: z.string().min(1),
 });
 
@@ -73,7 +73,7 @@ export type AddBankAccountInput = z.infer<typeof addBankAccountSchema>;
 // Staff Invite
 // ---------------------------------------------------------------------------
 export const inviteStaffSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
   role: z.enum(['MANAGER', 'BOOKING_AGENT', 'ACCOUNTANT', 'VIEWER']).default('BOOKING_AGENT'),
   permissions: z.record(z.string(), z.boolean()).optional(),
 });
@@ -91,8 +91,8 @@ export type UpdateStaffRoleInput = z.infer<typeof updateStaffRoleSchema>;
 // Wallet Top-up
 // ---------------------------------------------------------------------------
 export const initiateTopupSchema = z.object({
-  amount: z.number().min(100).max(500000), // INR: min 100, max 5 lakh
-  gateway: z.enum(['RAZORPAY', 'AUTO']).default('AUTO').optional(),
+  amount: z.number().min(100).max(500000).multipleOf(0.01), // INR: min 100, max 5 lakh
+  gateway: z.enum(['CASHFREE', 'AUTO']).default('AUTO').optional(),
   redirectUrl: z.string().url().optional(),
   idempotencyKey: z.string().uuid().optional(),
 });

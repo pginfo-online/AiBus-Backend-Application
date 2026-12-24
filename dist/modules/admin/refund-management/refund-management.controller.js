@@ -27,13 +27,45 @@ class RefundManagementController {
             next(error);
         }
     };
+    lookupBookingForRefund = async (req, res, next) => {
+        try {
+            const query = String(req.query.query || '');
+            const result = await this.service.lookupBookingForRefund(query);
+            utils_1.ApiResponse.success(res, result, 'Booking refund eligibility retrieved');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    createManualRefund = async (req, res, next) => {
+        try {
+            const adminId = req.user.sub;
+            const result = await this.service.createManualRefund(req.body, adminId);
+            utils_1.ApiResponse.created(res, result, 'Manual refund created successfully');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     processRefund = async (req, res, next) => {
         try {
             const adminId = req.user.sub;
             const id = req.params.id;
-            const { notes } = req.body;
-            const result = await this.service.processRefund(id, adminId, notes);
-            utils_1.ApiResponse.success(res, result, 'Refund processed successfully');
+            const result = await this.service.processRefund(id, adminId, req.body);
+            utils_1.ApiResponse.success(res, result, req.body?.mode === 'MANUAL_SETTLEMENT'
+                ? 'Refund marked as manually settled'
+                : 'Refund scheduled for gateway processing');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    reverseRefund = async (req, res, next) => {
+        try {
+            const adminId = req.user.sub;
+            const id = req.params.id;
+            const result = await this.service.reverseRefund(id, adminId, req.body.reason);
+            utils_1.ApiResponse.success(res, result, 'Refund reversed successfully');
         }
         catch (error) {
             next(error);
@@ -50,9 +82,9 @@ class RefundManagementController {
             next(error);
         }
     };
-    getRefundStats = async (_req, res, next) => {
+    getRefundStats = async (req, res, next) => {
         try {
-            const stats = await this.service.getRefundStats();
+            const stats = await this.service.getRefundStats(req.query);
             utils_1.ApiResponse.success(res, stats, 'Refund statistics retrieved successfully');
         }
         catch (error) {

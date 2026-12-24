@@ -26,7 +26,8 @@ class NotificationManagementService {
      */
     async listNotifications(query) {
         const prisma = (0, database_1.getPrismaClient)();
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const where = {};
         if (query.channel) {
             where.channel = query.channel;
@@ -42,6 +43,12 @@ class NotificationManagementService {
         }
         if (query.bookingId) {
             where.bookingId = query.bookingId;
+        }
+        if (query.search) {
+            where.OR = [
+                { recipient: { contains: query.search, mode: 'insensitive' } },
+                { booking: { bookingNumber: { contains: query.search, mode: 'insensitive' } } },
+            ];
         }
         const dateFilter = (0, admin_utils_1.buildDateFilter)(query.startDate, query.endDate, 'createdAt');
         if (dateFilter) {
@@ -75,17 +82,9 @@ class NotificationManagementService {
                 },
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
         return {
             items: notifications,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
     /**

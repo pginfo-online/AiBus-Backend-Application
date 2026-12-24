@@ -27,7 +27,6 @@ const provider_management_controller_1 = require("./provider-management/provider
 const agent_management_controller_1 = require("./agent-management/agent-management.controller");
 const commission_management_controller_1 = require("./commission-management/commission-management.controller");
 const ledger_management_controller_1 = require("./ledger-management/ledger-management.controller");
-const payment_gateways_controller_1 = require("./payment-gateways/payment-gateways.controller");
 // B2B Validation Schemas
 const agent_management_validation_1 = require("./agent-management/agent-management.validation");
 const commission_management_validation_1 = require("./commission-management/commission-management.validation");
@@ -93,7 +92,7 @@ adminRouter.use('/users', usersRouter);
 // ---------------------------------------------------------------------------
 const bookingsRouter = (0, express_1.Router)();
 bookingsRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_LIST), (0, validation_1.validate)({ query: booking_management_validation_1.listBookingsQuerySchema }), bookings.listBookings);
-bookingsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_VIEW), bookings.getBookingStats);
+bookingsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_VIEW), (0, validation_1.validate)({ query: booking_management_validation_1.bookingStatsQuerySchema }), bookings.getBookingStats);
 bookingsRouter.get('/:id', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_VIEW), (0, validation_1.validate)({ params: booking_management_validation_1.bookingIdParamsSchema }), bookings.getBookingById);
 bookingsRouter.patch('/:id/status', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_UPDATE_STATUS), (0, admin_middleware_1.adminAudit)('booking-management'), (0, validation_1.validate)({ params: booking_management_validation_1.bookingIdParamsSchema, body: booking_management_validation_1.updateBookingStatusBodySchema }), bookings.overrideStatus);
 bookingsRouter.post('/:id/cancel', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.BOOKINGS_CANCEL), (0, admin_middleware_1.adminAudit)('booking-management'), (0, validation_1.validate)({ params: booking_management_validation_1.bookingIdParamsSchema, body: booking_management_validation_1.adminCancelBookingBodySchema }), bookings.cancelBooking);
@@ -104,28 +103,21 @@ adminRouter.use('/bookings', bookingsRouter);
 // ---------------------------------------------------------------------------
 const paymentsRouter = (0, express_1.Router)();
 paymentsRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENTS_LIST), (0, validation_1.validate)({ query: payment_management_validation_1.listPaymentsQuerySchema }), payments.listPayments);
-paymentsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENTS_VIEW), payments.getPaymentStats);
+paymentsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENTS_VIEW), (0, validation_1.validate)({ query: payment_management_validation_1.paymentStatsQuerySchema }), payments.getPaymentStats);
 paymentsRouter.get('/:id', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENTS_VIEW), (0, validation_1.validate)({ params: payment_management_validation_1.paymentIdParamsSchema }), payments.getPaymentById);
 paymentsRouter.post('/:id/reconcile', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENTS_RECONCILE), (0, admin_middleware_1.adminAudit)('payment-management'), (0, validation_1.validate)({ params: payment_management_validation_1.paymentIdParamsSchema }), payments.reconcilePayment);
 adminRouter.use('/payments', paymentsRouter);
-// ---------------------------------------------------------------------------
-// 4b. Payment Gateway Management & Dynamic Multi-PG Orchestration
-// ---------------------------------------------------------------------------
-const paymentGateways = new payment_gateways_controller_1.PaymentGatewayAdminController();
-const paymentGatewaysRouter = (0, express_1.Router)();
-paymentGatewaysRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENT_GATEWAYS_MANAGE), paymentGateways.listGateways);
-paymentGatewaysRouter.get('/metrics', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENT_GATEWAYS_MANAGE), paymentGateways.getGatewayMetrics);
-paymentGatewaysRouter.patch('/:gateway', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENT_GATEWAYS_MANAGE), (0, admin_middleware_1.adminAudit)('payment-gateways'), paymentGateways.updateGateway);
-paymentGatewaysRouter.post('/:gateway/toggle', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PAYMENT_GATEWAYS_MANAGE), (0, admin_middleware_1.adminAudit)('payment-gateways'), paymentGateways.toggleGateway);
-adminRouter.use('/payment-gateways', paymentGatewaysRouter);
 // ---------------------------------------------------------------------------
 // 5. Refund Management
 // ---------------------------------------------------------------------------
 const refundsRouter = (0, express_1.Router)();
 refundsRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_LIST), (0, validation_1.validate)({ query: refund_management_validation_1.listRefundsQuerySchema }), refunds.listRefunds);
-refundsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_VIEW), refunds.getRefundStats);
+refundsRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_VIEW), (0, validation_1.validate)({ query: refund_management_validation_1.refundStatsQuerySchema }), refunds.getRefundStats);
+refundsRouter.get('/lookup', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_PROCESS), (0, validation_1.validate)({ query: refund_management_validation_1.refundLookupQuerySchema }), refunds.lookupBookingForRefund);
+refundsRouter.post('/manual', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_PROCESS), (0, admin_middleware_1.adminAudit)('refund-management'), (0, validation_1.validate)({ body: refund_management_validation_1.manualRefundBodySchema }), refunds.createManualRefund);
 refundsRouter.get('/:id', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_VIEW), (0, validation_1.validate)({ params: refund_management_validation_1.refundIdParamsSchema }), refunds.getRefundById);
 refundsRouter.post('/:id/process', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_PROCESS), (0, admin_middleware_1.adminAudit)('refund-management'), (0, validation_1.validate)({ params: refund_management_validation_1.refundIdParamsSchema, body: refund_management_validation_1.processRefundBodySchema }), refunds.processRefund);
+refundsRouter.post('/:id/reverse', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_PROCESS), (0, admin_middleware_1.adminAudit)('refund-management'), (0, validation_1.validate)({ params: refund_management_validation_1.refundIdParamsSchema, body: refund_management_validation_1.reverseRefundBodySchema }), refunds.reverseRefund);
 refundsRouter.post('/:id/retry', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REFUNDS_RETRY), (0, admin_middleware_1.adminAudit)('refund-management'), (0, validation_1.validate)({ params: refund_management_validation_1.refundIdParamsSchema }), refunds.retryRefund);
 adminRouter.use('/refunds', refundsRouter);
 // ---------------------------------------------------------------------------
@@ -213,25 +205,31 @@ reportsRouter.get('/bookings', (0, admin_middleware_1.authorizePermission)(admin
 reportsRouter.get('/users', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REPORTS_VIEW), (0, validation_1.validate)({ query: report_validation_1.reportQuerySchema }), reports.getUserReport);
 reportsRouter.get('/cancellations', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REPORTS_VIEW), (0, validation_1.validate)({ query: report_validation_1.reportQuerySchema }), reports.getCancellationReport);
 reportsRouter.get('/payments', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REPORTS_VIEW), (0, validation_1.validate)({ query: report_validation_1.reportQuerySchema }), reports.getPaymentReport);
+reportsRouter.get('/commissions', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.REPORTS_VIEW), (0, validation_1.validate)({ query: report_validation_1.reportQuerySchema }), reports.getCommissionReport);
 adminRouter.use('/reports', reportsRouter);
 // ---------------------------------------------------------------------------
 // 14. Provider Management
 // ---------------------------------------------------------------------------
 const providersRouter = (0, express_1.Router)();
 providersRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), providers.getProviders);
-providersRouter.get('/:name/health', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ params: provider_management_validation_1.providerNameParamsSchema }), providers.getProviderHealth);
-providersRouter.get('/:name/balance', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ params: provider_management_validation_1.providerNameParamsSchema }), providers.getProviderBalance);
 providersRouter.get('/transactions', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ query: provider_management_validation_1.listProviderTransactionsQuerySchema }), providers.listTransactions);
 providersRouter.get('/transactions/:id', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ params: provider_management_validation_1.transactionIdParamsSchema }), providers.getTransactionById);
+providersRouter.get('/:name/health', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ params: provider_management_validation_1.providerNameParamsSchema }), providers.getProviderHealth);
+providersRouter.get('/:name/balance', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.PROVIDERS_VIEW), (0, validation_1.validate)({ params: provider_management_validation_1.providerNameParamsSchema }), providers.getProviderBalance);
 adminRouter.use('/providers', providersRouter);
 // ---------------------------------------------------------------------------
 // 15. B2B Agent Management Router (/api/v1/admin/agents)
 // ---------------------------------------------------------------------------
 const agentsAdminRouter = (0, express_1.Router)();
 const agentAdmin = agent_management_controller_1.AgentManagementController.getInstance();
+agentsAdminRouter.get('/stats', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_LIST), agentAdmin.getAgentStats);
+agentsAdminRouter.get('/topups', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_LIST), (0, validation_1.validate)({ query: agent_management_validation_1.listAgentTopupsQuerySchema }), agentAdmin.listWalletTopups);
 agentsAdminRouter.get('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_LIST), (0, validation_1.validate)({ query: agent_management_validation_1.listAgentsQuerySchema }), agentAdmin.listAgents);
+agentsAdminRouter.post('/', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_KYC_REVIEW), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ body: agent_management_validation_1.onboardAgentBodySchema }), agentAdmin.onboardAgent);
 agentsAdminRouter.get('/:agentId', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_VIEW), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema }), agentAdmin.getAgentDetails);
+agentsAdminRouter.get('/:agentId/bookings', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_VIEW), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema, query: agent_management_validation_1.listAgentBookingsQuerySchema }), agentAdmin.getAgentBookings);
 agentsAdminRouter.post('/:agentId/kyc-review', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_KYC_REVIEW), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema, body: agent_management_validation_1.kycReviewBodySchema }), agentAdmin.reviewKyc);
+agentsAdminRouter.post('/:agentId/kyc-documents/:docId/review', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_KYC_REVIEW), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ params: agent_management_validation_1.kycDocParamsSchema, body: agent_management_validation_1.kycReviewBodySchema }), agentAdmin.reviewKycDocument);
 agentsAdminRouter.post('/:agentId/suspend', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_SUSPEND), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema, body: agent_management_validation_1.suspendAgentBodySchema }), agentAdmin.suspendAgent);
 agentsAdminRouter.post('/:agentId/reactivate', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_SUSPEND), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema }), agentAdmin.reactivateAgent);
 agentsAdminRouter.patch('/:agentId/credit-limit', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.AGENTS_CREDIT_MANAGE), (0, admin_middleware_1.adminAudit)('agent-management'), (0, validation_1.validate)({ params: agent_management_validation_1.agentIdParamsSchema, body: agent_management_validation_1.updateCreditLimitBodySchema }), agentAdmin.updateCreditLimit);
@@ -242,6 +240,7 @@ adminRouter.use('/agents', agentsAdminRouter);
 const commissionsRouter = (0, express_1.Router)();
 const commissions = commission_management_controller_1.CommissionManagementController.getInstance();
 commissionsRouter.get('/rules', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.COMMISSIONS_LIST), (0, validation_1.validate)({ query: commission_management_validation_1.listCommissionRulesQuerySchema }), commissions.listRules);
+commissionsRouter.get('/snapshots', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.COMMISSIONS_LIST), (0, validation_1.validate)({ query: commission_management_validation_1.listCommissionSnapshotsQuerySchema }), commissions.listSnapshots);
 commissionsRouter.post('/rules', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.COMMISSIONS_MANAGE), (0, admin_middleware_1.adminAudit)('commission-management'), (0, validation_1.validate)({ body: commission_management_validation_1.createCommissionRuleBodySchema }), commissions.createRule);
 commissionsRouter.patch('/rules/:ruleId', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.COMMISSIONS_MANAGE), (0, admin_middleware_1.adminAudit)('commission-management'), (0, validation_1.validate)({ params: commission_management_validation_1.ruleIdParamsSchema, body: commission_management_validation_1.updateCommissionRuleBodySchema }), commissions.updateRule);
 commissionsRouter.post('/rules/:ruleId/toggle', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.COMMISSIONS_MANAGE), (0, admin_middleware_1.adminAudit)('commission-management'), (0, validation_1.validate)({ params: commission_management_validation_1.ruleIdParamsSchema }), commissions.toggleRuleStatus);
@@ -253,6 +252,7 @@ adminRouter.use('/commissions', commissionsRouter);
 const ledgerRouter = (0, express_1.Router)();
 const ledgerAdmin = ledger_management_controller_1.LedgerManagementController.getInstance();
 ledgerRouter.get('/entries', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.LEDGER_VIEW), (0, validation_1.validate)({ query: ledger_management_validation_1.listLedgerQuerySchema }), ledgerAdmin.listLedgerEntries);
+ledgerRouter.get('/entries/export', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.LEDGER_VIEW), (0, validation_1.validate)({ query: ledger_management_validation_1.listLedgerQuerySchema }), ledgerAdmin.exportLedgerEntries);
 ledgerRouter.get('/reconciliation', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.LEDGER_RECONCILE), ledgerAdmin.getReconciliationReport);
 ledgerRouter.post('/adjustments', (0, admin_middleware_1.authorizePermission)(admin_permissions_1.AdminPermission.LEDGER_ADJUST), (0, admin_middleware_1.adminAudit)('ledger-management'), (0, validation_1.validate)({ body: ledger_management_validation_1.manualAdjustmentBodySchema }), ledgerAdmin.createManualAdjustment);
 adminRouter.use('/ledger', ledgerRouter);

@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.verifyOtpSchema = exports.sendOtpSchema = exports.changePasswordSchema = exports.refreshTokenSchema = exports.loginSchema = exports.registerSchema = void 0;
 const zod_1 = require("zod");
 exports.registerSchema = zod_1.z.object({
-    email: zod_1.z.string().email('Invalid email address').toLowerCase().trim(),
+    email: zod_1.z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
     password: zod_1.z
         .string()
         .min(8, 'Password must be at least 8 characters')
@@ -15,7 +15,7 @@ exports.registerSchema = zod_1.z.object({
     phone: zod_1.z.string().regex(/^\+?[1-9]\d{7,14}$/, 'Invalid phone number format').optional(),
 });
 exports.loginSchema = zod_1.z.object({
-    email: zod_1.z.string().email('Invalid email address').toLowerCase().trim(),
+    email: zod_1.z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
     password: zod_1.z.string().min(1, 'Password is required'),
 });
 exports.refreshTokenSchema = zod_1.z.object({

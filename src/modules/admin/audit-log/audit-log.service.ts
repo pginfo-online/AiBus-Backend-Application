@@ -6,7 +6,7 @@
 import { getPrismaClient } from '../../../infrastructure/database';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError } from '../../../shared/errors';
-import { buildPagination, buildDateFilter, PaginatedResult } from '../admin.utils';
+import { buildPagination, buildPaginationMeta, buildDateFilter, PaginatedResult } from '../admin.utils';
 import { ListAuditLogsQuery, ExportAuditLogsQuery } from './audit-log.validation';
 
 export class AuditLogService {
@@ -25,7 +25,8 @@ export class AuditLogService {
    */
   public async listAuditLogs(query: ListAuditLogsQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -47,6 +48,17 @@ export class AuditLogService {
 
     if (query.resourceId) {
       where.resourceId = query.resourceId;
+    }
+
+    if (query.search) {
+      const term = query.search.trim();
+      where.OR = [
+        { action: { contains: term, mode: 'insensitive' } },
+        { module: { contains: term, mode: 'insensitive' } },
+        { resourceType: { contains: term, mode: 'insensitive' } },
+        { resourceId: { contains: term, mode: 'insensitive' } },
+        { ipAddress: { contains: term, mode: 'insensitive' } },
+      ];
     }
 
     const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
@@ -71,18 +83,32 @@ export class AuditLogService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
+    const adminIds = Array.from(new Set(logs.map((l) => l.adminId).filter(Boolean)));
+    const admins = adminIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: adminIds } },
+          select: { id: true, email: true, firstName: true, lastName: true, role: true },
+        })
+      : [];
+    const adminMap = new Map(admins.map((a) => [a.id, a]));
+
+    const enriched = logs.map((l) => {
+      const admin = adminMap.get(l.adminId);
+      return {
+        ...l,
+        admin: admin
+          ? {
+              email: admin.email,
+              fullName: `${admin.firstName || ''} ${admin.lastName || ''}`.trim() || admin.email,
+              role: admin.role,
+            }
+          : undefined,
+      };
+    });
 
     return {
-      items: logs,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      items: enriched,
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 
@@ -100,7 +126,23 @@ export class AuditLogService {
       throw new NotFoundError(`Audit log with ID '${id}' not found`);
     }
 
-    return log;
+    const admin = log.adminId
+      ? await prisma.user.findUnique({
+          where: { id: log.adminId },
+          select: { id: true, email: true, firstName: true, lastName: true, role: true },
+        })
+      : null;
+
+    return {
+      ...log,
+      admin: admin
+        ? {
+            email: admin.email,
+            fullName: `${admin.firstName || ''} ${admin.lastName || ''}`.trim() || admin.email,
+            role: admin.role,
+          }
+        : undefined,
+    };
   }
 
   /**
@@ -131,7 +173,7 @@ export class AuditLogService {
     const logs = await prisma.adminActivityLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: 5000, // Export cap
+      take: 5000,
     });
 
     return logs.map((log) => ({

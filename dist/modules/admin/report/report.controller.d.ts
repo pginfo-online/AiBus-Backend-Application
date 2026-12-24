@@ -6,5 +6,6 @@ export declare class ReportController {
     getUserReport: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     getCancellationReport: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     getPaymentReport: (req: Request, res: Response, next: NextFunction) => Promise<void>;
+    getCommissionReport: (req: Request, res: Response, next: NextFunction) => Promise<void>;
 }
 //# sourceMappingURL=report.controller.d.ts.map

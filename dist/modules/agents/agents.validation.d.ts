@@ -33,7 +33,7 @@ export declare const submitKycDocSchema: z.ZodObject<{
         OWNER_IDENTITY: "OWNER_IDENTITY";
         CANCELLED_CHEQUE: "CANCELLED_CHEQUE";
     }>;
-    fileUrl: z.ZodString;
+    fileUrl: z.ZodURL;
     storageKey: z.ZodString;
 }, z.core.$strip>;
 export type SubmitKycDocInput = z.infer<typeof submitKycDocSchema>;
@@ -69,7 +69,7 @@ export type UpdateStaffRoleInput = z.infer<typeof updateStaffRoleSchema>;
 export declare const initiateTopupSchema: z.ZodObject<{
     amount: z.ZodNumber;
     gateway: z.ZodOptional<z.ZodDefault<z.ZodEnum<{
-        RAZORPAY: "RAZORPAY";
+        CASHFREE: "CASHFREE";
         AUTO: "AUTO";
     }>>>;
     redirectUrl: z.ZodOptional<z.ZodString>;

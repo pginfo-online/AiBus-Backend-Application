@@ -14,6 +14,8 @@ export declare const listCouponsQuerySchema: z.ZodObject<{
         EXHAUSTED: "EXHAUSTED";
         DISABLED: "DISABLED";
     }>>;
+    startDate: z.ZodOptional<z.ZodString>;
+    endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         code: "code";
         createdAt: "createdAt";

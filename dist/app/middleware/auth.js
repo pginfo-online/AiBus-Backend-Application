@@ -76,23 +76,9 @@ function authorize(...allowedRoles) {
  * Useful for endpoints that work for both authenticated and anonymous users.
  */
 function optionalAuth(req, _res, next) {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        next();
-        return;
-    }
-    try {
-        const token = authHeader.substring(7);
-        const decoded = jsonwebtoken_1.default.verify(token, env_1.env.JWT_ACCESS_SECRET, {
-            issuer: env_1.env.JWT_ISSUER,
-            algorithms: ['HS256'],
-        });
-        req.user = decoded;
-    }
-    catch {
-        // Token invalid/expired — proceed without user context
-    }
-    next();
+    if (req.headers.authorization === undefined)
+        return next();
+    authenticate(req, _res, next);
 }
 /** Role hierarchy for comparison */
 const ROLE_HIERARCHY = {

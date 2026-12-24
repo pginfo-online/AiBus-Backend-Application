@@ -2,6 +2,7 @@ import { z } from 'zod';
 export declare const listNotificationsQuerySchema: z.ZodObject<{
     page: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
     limit: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
+    search: z.ZodOptional<z.ZodString>;
     channel: z.ZodOptional<z.ZodEnum<{
         EMAIL: "EMAIL";
         SMS: "SMS";

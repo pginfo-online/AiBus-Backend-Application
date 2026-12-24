@@ -1,58 +1,162 @@
-import { createHmac } from 'node:crypto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createHmac } from "node:crypto";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
-const secret = 'local-webhook-regression-test-secret';
-let adapter: import('../../src/infrastructure/payments/adapters/RazorpayAdapter').RazorpayAdapter;
+const secret = "local-webhook-regression-test-secret";
+let adapter: import("../../src/infrastructure/payments/adapters/CashfreeAdapter").CashfreeAdapter;
 
 beforeAll(async () => {
-  vi.stubEnv('NODE_ENV', 'test');
-  vi.stubEnv('DATABASE_URL', 'postgresql://localhost/aibus_test');
-  vi.stubEnv('JWT_ACCESS_SECRET', 'a'.repeat(32));
-  vi.stubEnv('JWT_REFRESH_SECRET', 'b'.repeat(32));
-  vi.stubEnv('GDS_CLIENT_ID', '1');
-  vi.stubEnv('GDS_CLIENT_SECRET', 'unused-by-these-tests');
-  vi.stubEnv('RAZORPAY_KEY_ID', 'rzp_test_local');
-  vi.stubEnv('RAZORPAY_KEY_SECRET', 'local-checkout-regression-test-secret');
-  vi.stubEnv('RAZORPAY_WEBHOOK_SECRET', secret);
-  const { RazorpayAdapter } = await import('../../src/infrastructure/payments/adapters/RazorpayAdapter');
-  adapter = new RazorpayAdapter();
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("DATABASE_URL", "postgresql://localhost/aibus_test");
+  vi.stubEnv("JWT_ACCESS_SECRET", "a".repeat(32));
+  vi.stubEnv("JWT_REFRESH_SECRET", "b".repeat(32));
+  vi.stubEnv("GDS_CLIENT_ID", "1");
+  vi.stubEnv("GDS_CLIENT_SECRET", "unused-by-these-tests");
+  vi.stubEnv("CASHFREE_CLIENT_ID", "test");
+  vi.stubEnv("CASHFREE_CLIENT_SECRET", secret);
+  vi.stubEnv("CASHFREE_URL", "https://sandbox.cashfree.com");
+  const { CashfreeAdapter } =
+    await import("../../src/infrastructure/payments/adapters/CashfreeAdapter");
+  adapter = new CashfreeAdapter();
 });
 
-describe('Razorpay payment security boundaries', () => {
-  it('requires a webhook signature even in test mode', () => {
-    expect(adapter.verifyWebhookSignature('{}', {})).toBe(false);
-  });
+const identity = { merchantTxnId: "test_123", gatewayOrderId: "test_123" };
+const order = {
+  order_id: "test_123",
+  order_amount: 10.01,
+  order_currency: "INR",
+  order_status: "PAID",
+  customer_details: { customer_id: "customer" },
+};
+const payment = {
+  order_id: "test_123",
+  payment_currency: "INR",
+  payment_amount: 10.01,
+  payment_status: "SUCCESS",
+  cf_payment_id: 12345,
+  is_captured: true,
+};
+function mock(...responses: unknown[]) {
+  const request = vi.fn();
+  for (const data of responses) request.mockResolvedValueOnce({ data });
+  Object.assign(adapter, { client: { request } });
+  return request;
+}
 
-  it('verifies the original webhook body byte sequence', () => {
-    const body = '{"event": "payment.captured"}';
-    const signature = createHmac('sha256', secret).update(body).digest('hex');
-    const headers = { 'x-razorpay-signature': signature };
-    expect(adapter.verifyWebhookSignature(body, headers)).toBe(true);
-    expect(adapter.verifyWebhookSignature('{"event":"payment.captured"}', headers)).toBe(false);
+describe("Cashfree webhook contract", () => {
+  const timestamp = "1798000000000";
+  const raw = JSON.stringify({
+    type: "PAYMENT_SUCCESS_WEBHOOK",
+    data: { payment, order },
   });
-
-  it('rejects the former client-side verification bypass without fetching a payment', async () => {
-    const result = await adapter.verifyPayment({
-      merchantTxnId: 'local-transaction',
-      gatewayOrderId: 'order_local',
-      gatewayPaymentId: 'pay_local',
-      gatewaySignature: 'VERIFIED_VIA_WEBHOOK',
+  const signature = createHmac("sha256", secret)
+    .update(timestamp + raw)
+    .digest("base64");
+  const headers = {
+    "x-webhook-timestamp": timestamp,
+    "x-webhook-signature": signature,
+  };
+  it("requires the original bytes and timestamp", () => {
+    expect(adapter.verifyWebhookSignature(raw, headers)).toBe(true);
+    expect(adapter.verifyWebhookSignature(raw + " ", headers)).toBe(false);
+    expect(adapter.verifyWebhookSignature(raw, {})).toBe(false);
+    expect(
+      adapter.verifyWebhookSignature(raw, {
+        ...headers,
+        "x-webhook-timestamp": "1798000000001",
+      }),
+    ).toBe(false);
+  });
+  it("binds replay identity to the signed payment ID", () => {
+    expect(adapter.parseWebhookPayload(raw)).toMatchObject({
+      ...identity,
+      status: "SUCCESS",
+      eventId: "cashfree-success-12345",
     });
-    expect(result.success).toBe(false);
+  });
+  it("ignores unsuccessful attempts on reusable orders", () => {
+    expect(
+      adapter.parseWebhookPayload('{"type":"PAYMENT_FAILED_WEBHOOK"}').status,
+    ).toBe("IGNORED");
   });
 });
 
-
-describe('Razorpay lost callback recovery', () => {
- it('discovers a captured payment from the server-owned order when the SDK response was lost', async () => {
-  const get = vi.fn().mockResolvedValueOnce({data:{items:[{id:'pay_recovered',status:'captured'}]}}).mockResolvedValueOnce({data:{id:'pay_recovered',order_id:'order_owned',amount:10000,currency:'INR',status:'captured',method:'upi'}});
-  (adapter as unknown as {client:unknown}).client={get};
-  const result=await adapter.verifyPayment({merchantTxnId:'transaction',gatewayOrderId:'order_owned'});
-  expect(result.success).toBe(true);expect(result.amount).toBe(100);expect(get.mock.calls[0][0]).toBe('/orders/order_owned/payments');
- });
- it('never accepts a captured payment attached to a different order', async () => {
-  const get=vi.fn().mockResolvedValue({data:{id:'pay_recovered',order_id:'order_foreign',amount:10000,currency:'INR',status:'captured'}});
-  (adapter as unknown as {client:unknown}).client={get};
-  expect((await adapter.verifyPayment({merchantTxnId:'transaction',gatewayOrderId:'order_owned',gatewayPaymentId:'pay_recovered'})).success).toBe(false);
- });
+describe("Cashfree reconciliation", () => {
+  it("rejects substituted order IDs before contacting Cashfree", async () => {
+    const request = mock();
+    await expect(
+      adapter.verifyPayment({ ...identity, gatewayOrderId: "other" }),
+    ).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("finds success after a failed attempt without a client callback", async () => {
+    mock(order, [{ ...payment, payment_status: "FAILED" }, payment]);
+    expect(await adapter.verifyPayment(identity)).toMatchObject({
+      success: true,
+      amount: 10.01,
+      gatewayPaymentId: "12345",
+    });
+  });
+  it.each([
+    { payment_currency: "USD" },
+    { payment_amount: 11 },
+    { order_id: "other" },
+    { is_captured: false },
+    { payment_status: "PENDING" },
+  ])("rejects mismatched or uncaptured payment %o", async (change) => {
+    mock(order, [{ ...payment, ...change }]);
+    expect((await adapter.verifyPayment(identity)).success).toBe(false);
+  });
+  it.each([
+    ["ACTIVE", "PENDING"],
+    ["EXPIRED", "FAILED"],
+    ["TERMINATED", "FAILED"],
+  ])("handles %s", async (status, outcome) => {
+    mock({ ...order, order_status: status });
+    expect((await adapter.verifyPayment(identity)).status).toBe(outcome);
+  });
+  it("requires both wallet ownership and purpose", async () => {
+    mock(order);
+    await expect(
+      adapter.verifyPayment({ ...identity, customerId: "customer" }),
+    ).rejects.toThrow("binding");
+  });
+  it("does not expose merchant secrets on a transport failure", async () => {
+    mock().mockRejectedValueOnce(new Error(secret));
+    await expect(adapter.verifyPayment(identity)).rejects.toThrow(
+      "Cashfree request failed (transport)",
+    );
+  });
+  it("reuses a stable idempotency key and polls accepted refunds without resubmission", async () => {
+    const p = {
+      merchantRefundId: "aaa-bbb",
+      originalMerchantTxnId: "test_123",
+      gatewayPaymentId: "12345",
+      amount: 10.01,
+    };
+    const pending = {
+      order_id: "test_123",
+      refund_id: "aaabbb",
+      cf_refund_id: "723",
+      cf_payment_id: "12345",
+      refund_currency: "INR",
+      refund_amount: 10.01,
+      refund_status: "PENDING",
+    };
+    const request = mock(pending, pending, {
+      ...pending,
+      refund_status: "SUCCESS",
+    });
+    expect((await adapter.processRefund(p)).code).toBe("REFUND_PENDING");
+    await adapter.processRefund(p);
+    expect(request.mock.calls[0][0].headers).toEqual(
+      request.mock.calls[1][0].headers,
+    );
+    expect(
+      (await adapter.processRefund({ ...p, gatewayRefundId: "723" })).success,
+    ).toBe(true);
+    expect(request.mock.calls[2][0]).toMatchObject({
+      method: "GET",
+      url: "/orders/test_123/refunds/aaabbb",
+    });
+  });
 });

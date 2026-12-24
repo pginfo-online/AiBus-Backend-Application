@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PaymentsController = void 0;
+const node_crypto_1 = require("node:crypto");
 const paymentRedirect_1 = require("./paymentRedirect");
 const payments_service_1 = require("./payments.service");
 const response_1 = require("../../shared/utils/response");
@@ -34,7 +35,7 @@ class PaymentsController {
     resumePayment = async (req, res, next) => {
         try {
             const { bookingId, merchantTxnId, gatewayOrderId } = req.body;
-            const intent = await this.paymentsService.createPaymentIntent({ bookingId, gateway: 'RAZORPAY' }, req.user?.sub, { merchantTxnId, gatewayOrderId });
+            const intent = await this.paymentsService.createPaymentIntent({ bookingId, gateway: 'CASHFREE' }, req.user?.sub, { merchantTxnId, gatewayOrderId });
             response_1.ApiResponse.success(res, intent);
         }
         catch (error) {
@@ -50,10 +51,10 @@ class PaymentsController {
             next(error);
         }
     };
-    handleRazorpayWebhook = async (req, res, next) => {
+    handleCashfreeWebhook = async (req, res, next) => {
         try {
             const rawBody = req.rawBody;
-            const result = await this.paymentsService.handleRazorpayWebhook(rawBody, req.headers);
+            const result = await this.paymentsService.handleCashfreeWebhook(rawBody, req.headers);
             response_1.ApiResponse.success(res, result);
         }
         catch (error) {
@@ -62,25 +63,15 @@ class PaymentsController {
     };
     handleRedirect = async (req, res, next) => {
         try {
-            const merchantTxnId = (req.query.merchantOrderId || req.query.merchantTxnId || req.body?.merchantOrderId || req.body?.merchantTxnId || req.query.transactionId || '');
-            const bookingId = (req.query.bookingId || req.body?.bookingId || '');
-            const redirectUrlParam = (req.query.redirectUrl || req.body?.redirectUrl || '');
-            if (redirectUrlParam && (redirectUrlParam.startsWith('aibus://') || redirectUrlParam.startsWith('exp://'))) {
-                const validated = (0, paymentRedirect_1.paymentRedirect)(redirectUrlParam);
-                const target = new URL(validated);
-                target.searchParams.set('merchantTxnId', merchantTxnId);
-                target.searchParams.set('bookingId', bookingId);
-                res.redirect(target.toString());
-                return;
-            }
+            const merchantTxnId = req.query.order_id ?? req.body?.order_id ?? req.query.merchantTxnId ?? req.body?.merchantTxnId;
+            const bookingId = req.query.bookingId ?? req.body?.bookingId;
+            const redirect = req.query.redirectUrl ?? req.body?.redirectUrl;
+            const redirectUrlParam = typeof redirect === 'string' ? redirect : undefined;
             const target = new URL((0, paymentRedirect_1.paymentRedirect)(redirectUrlParam));
-            target.searchParams.set('merchantTxnId', merchantTxnId);
-            target.searchParams.set('bookingId', bookingId);
-            for (const key of ['razorpay_order_id', 'razorpay_payment_id', 'razorpay_signature']) {
-                const value = req.body?.[key] || req.query?.[key];
-                if (typeof value === 'string')
-                    target.searchParams.set(key, value);
-            }
+            if (typeof merchantTxnId === 'string')
+                target.searchParams.set('merchantTxnId', merchantTxnId);
+            if (typeof bookingId === 'string')
+                target.searchParams.set('bookingId', bookingId);
             const frontendUrl = target.toString();
             res.redirect(frontendUrl);
         }
@@ -91,8 +82,9 @@ class PaymentsController {
     renderCheckoutPage = async (req, res, next) => {
         try {
             const merchantTxnId = String(req.params.merchantTxnId || '');
-            const redirectUrlParam = req.query.redirectUrl || undefined;
-            const checkoutHtml = await this.paymentsService.generateCheckoutHtml(merchantTxnId, redirectUrlParam);
+            const nonce = (0, node_crypto_1.randomBytes)(18).toString('base64');
+            const checkoutHtml = await this.paymentsService.generateCheckoutHtml(merchantTxnId, nonce);
+            res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}' https://sdk.cashfree.com; frame-src https://*.cashfree.com; connect-src https://*.cashfree.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`);
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('Referrer-Policy', 'no-referrer');
             res.setHeader('Content-Type', 'text/html; charset=utf-8');

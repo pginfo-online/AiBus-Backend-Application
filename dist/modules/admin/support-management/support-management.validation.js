@@ -14,6 +14,8 @@ exports.listTicketsQuerySchema = zod_1.z.object({
     category: zod_1.z.string().trim().optional(),
     assignedTo: zod_1.z.string().uuid().optional(),
     userId: zod_1.z.string().uuid().optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
     sortBy: zod_1.z.enum(['createdAt', 'priority', 'status', 'updatedAt']).optional().default('createdAt'),
     sortOrder: zod_1.z.enum(['asc', 'desc']).optional().default('desc'),
 }).strict();

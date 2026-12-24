@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthController = void 0;
+const env_1 = require("../../config/env");
 const auth_service_1 = require("./auth.service");
 const response_1 = require("../../shared/utils/response");
 class AuthController {
@@ -25,7 +26,7 @@ class AuthController {
             // Set refresh token in HTTP-only cookie as well for web clients
             res.cookie('refreshToken', result.tokens.refreshToken, {
                 httpOnly: true,
-                secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+                secure: env_1.isProduction || req.secure,
                 sameSite: 'lax',
                 path: '/',
                 maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -38,13 +39,13 @@ class AuthController {
     };
     refreshToken = async (req, res, next) => {
         try {
-            const rawToken = req.body.refreshToken || req.cookies?.refreshToken;
+            const rawToken = req.body?.refreshToken || req.cookies?.refreshToken;
             const deviceInfo = req.headers['user-agent'];
             const ipAddress = req.ip;
             const tokens = await this.authService.refreshTokens(rawToken, deviceInfo, ipAddress);
             res.cookie('refreshToken', tokens.refreshToken, {
                 httpOnly: true,
-                secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+                secure: env_1.isProduction || req.secure,
                 sameSite: 'lax',
                 path: '/',
                 maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -73,7 +74,7 @@ class AuthController {
             // Set refresh token in HTTP-only cookie as well for web clients
             res.cookie('refreshToken', result.tokens.refreshToken, {
                 httpOnly: true,
-                secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+                secure: env_1.isProduction || req.secure,
                 sameSite: 'lax',
                 path: '/',
                 maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -92,7 +93,7 @@ class AuthController {
             }
             res.clearCookie('refreshToken', {
                 httpOnly: true,
-                secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+                secure: env_1.isProduction || req.secure,
                 sameSite: 'lax',
                 path: '/',
             });

@@ -5,7 +5,9 @@
 import { z } from 'zod';
 
 export const dashboardOverviewQuerySchema = z.object({
-  period: z.enum(['today', '7d', '30d', '90d', '1y']).optional().default('30d'),
+  period: z.enum(['today', '7d', '30d', '90d', '1y', 'all', 'custom']).optional().default('30d'),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
 }).strict();
 
 export const revenueQuerySchema = z.object({

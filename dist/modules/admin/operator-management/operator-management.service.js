@@ -24,13 +24,15 @@ class OperatorManagementService {
      */
     async listOperators(query) {
         const prisma = (0, database_1.getPrismaClient)();
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const where = {};
         if (query.search) {
             where.OR = [
                 { name: { contains: query.search, mode: 'insensitive' } },
                 { code: { contains: query.search, mode: 'insensitive' } },
                 { contactEmail: { contains: query.search, mode: 'insensitive' } },
+                { gstNumber: { contains: query.search, mode: 'insensitive' } },
             ];
         }
         if (query.status) {
@@ -41,6 +43,10 @@ class OperatorManagementService {
         }
         if (query.state) {
             where.state = { contains: query.state, mode: 'insensitive' };
+        }
+        const dateFilter = (0, admin_utils_1.buildDateFilter)(query.startDate, query.endDate, 'createdAt');
+        if (dateFilter) {
+            Object.assign(where, dateFilter);
         }
         const orderBy = {};
         if (query.sortBy) {
@@ -58,17 +64,9 @@ class OperatorManagementService {
                 orderBy,
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
         return {
             items: operators,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
     /**
@@ -233,10 +231,14 @@ class OperatorManagementService {
         if (!operator) {
             throw new errors_1.NotFoundError(`Operator with ID '${operatorId}' not found`);
         }
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const where = {
             operatorName: { contains: operator.name, mode: 'insensitive' },
         };
+        const dateFilter = (0, admin_utils_1.buildDateFilter)(query.startDate, query.endDate, 'createdAt');
+        if (dateFilter)
+            Object.assign(where, dateFilter);
         const [total, bookings] = await Promise.all([
             prisma.booking.count({ where }),
             prisma.booking.findMany({
@@ -252,6 +254,8 @@ class OperatorManagementService {
                     toCityName: true,
                     journeyDate: true,
                     totalFare: true,
+                    contactName: true,
+                    contactPhone: true,
                     createdAt: true,
                     user: {
                         select: { firstName: true, lastName: true, email: true, phone: true },
@@ -259,17 +263,9 @@ class OperatorManagementService {
                 },
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
         return {
             items: bookings,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
 }

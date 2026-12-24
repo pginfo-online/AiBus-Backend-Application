@@ -10,6 +10,10 @@ export const listUsersQuerySchema = z.object({
   search: z.string().optional(),
   role: z.enum(['CUSTOMER', 'SUPPORT_AGENT', 'OPERATOR_AGENT', 'ADMIN', 'SUPER_ADMIN']).optional(),
   status: z.enum(['ACTIVE', 'SUSPENDED', 'DEACTIVATED']).optional(),
+  emailVerified: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((val) => (val === undefined ? undefined : val === 'true')),
   sortBy: z.enum(['createdAt', 'firstName', 'lastName', 'email', 'role', 'status']).optional().default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
   startDate: z.string().optional(),

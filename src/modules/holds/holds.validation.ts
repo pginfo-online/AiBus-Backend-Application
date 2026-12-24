@@ -14,7 +14,7 @@ const validPersonName = z
   );
 
 export const passengerHoldSchema = z.object({
-  seatNo: z.string().min(1, "seatNo is required"),
+  seatNo: z.string().trim().min(1, "seatNo is required").max(32),
   seatTypeId: z.coerce.number().int().nonnegative().default(1),
   fare: z.coerce.number().nonnegative(),
   gender: z.preprocess(
@@ -44,15 +44,15 @@ export const holdSeatsSchema = z.object({
         : val.includes(" ")
           ? val.split(" ")[0]
           : val,
-    ),
+    ).pipe(z.iso.date()),
   busId: z.coerce.number().int().nonnegative(),
-  pickupId: z.coerce.string().min(1).default("1"),
-  dropoffId: z.coerce.string().min(1).default("1"),
+  pickupId: z.string().trim().min(1).max(64).or(z.number().int().positive().transform(String)),
+  dropoffId: z.string().trim().min(1).max(64).or(z.number().int().positive().transform(String)),
   contactInfo: z.object({
     customerName: validPersonName.default("Traveller"),
     email: z.string().trim().email().max(254),
-    phone: z.string().trim().min(1).default("9876543210"),
-    mobile: z.string().trim().min(1).default("9876543210"),
+    phone: z.string().trim().regex(/^\+?[1-9]\d{7,14}$/),
+    mobile: z.string().trim().regex(/^\+?[1-9]\d{7,14}$/),
     state: z.enum(INDIAN_STATES).optional(),
   }),
   gstDetails: z

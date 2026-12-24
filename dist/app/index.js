@@ -34,7 +34,7 @@ const swaggerSpec_1 = require("../docs/swaggerSpec");
 function createApp() {
     const app = (0, express_1.default)();
     // 1. Trust proxy for reverse proxies / load balancers
-    app.set('trust proxy', 1);
+    app.set('trust proxy', env_1.env.TRUST_PROXY_HOPS || false);
     // 2. Request tracing
     app.use(middleware_1.requestIdMiddleware);
     // 3. Security headers
@@ -67,7 +67,8 @@ function createApp() {
     app.use(express_1.default.json({
         limit: env_1.env.REQUEST_BODY_LIMIT,
         verify: (req, _res, buf) => {
-            req.rawBody = buf.toString('utf8');
+            if (req.url?.split('?')[0].endsWith('/payments/webhook/cashfree'))
+                req.rawBody = buf.toString('utf8');
         },
     }));
     app.use(express_1.default.urlencoded({ extended: true, limit: env_1.env.REQUEST_BODY_LIMIT }));
@@ -76,6 +77,10 @@ function createApp() {
     app.use((0, pino_http_1.pinoHttp)({
         logger: logger_1.logger,
         genReqId: (req) => req.id,
+        serializers: {
+            req: req => ({ id: req.id, method: req.method, path: req.raw?.path?.replace(/\/checkout\/[^/]+$/, '/checkout/:id') }),
+            res: res => ({ statusCode: res.statusCode }),
+        },
         autoLogging: {
             ignore: (req) => req.url?.includes('/health') || req.url?.includes('/liveness'),
         },

@@ -12,18 +12,6 @@ export declare class AgentsService {
     }>;
     getAgentForUser(userId: string): Promise<any>;
     getAgentById(agentId: string): Promise<{
-        kycDocuments: {
-            id: string;
-            createdAt: Date;
-            agentId: string;
-            docType: import(".prisma/client").$Enums.AgentKycDocType;
-            fileUrl: string;
-            storageKey: string;
-            verifiedAt: Date | null;
-            verifiedBy: string | null;
-            rejectedAt: Date | null;
-            rejectReason: string | null;
-        }[];
         wallet: {
             version: number;
             id: string;
@@ -42,57 +30,12 @@ export declare class AgentsService {
             totalCommission: Prisma.Decimal;
             totalRefunds: Prisma.Decimal;
         } | null;
-        staff: ({
-            user: {
-                passwordHash: string;
-                phone: string | null;
-                email: string;
-                contactEmail: string | null;
-                status: import(".prisma/client").$Enums.UserStatus;
-                id: string;
-                firstName: string;
-                lastName: string;
-                role: import(".prisma/client").$Enums.UserRole;
-                emailVerified: boolean;
-                phoneVerified: boolean;
-                walletBalance: Prisma.Decimal;
-                createdAt: Date;
-                updatedAt: Date;
-                dateOfBirth: Date | null;
-                gender: string | null;
-                state: string | null;
-                personalPhone: string | null;
-            };
-        } & {
-            userId: string;
-            id: string;
-            role: import(".prisma/client").$Enums.AgentStaffRole;
-            agentId: string;
-            permissions: Prisma.JsonValue | null;
-            isActive: boolean;
-            invitedAt: Date;
-            joinedAt: Date | null;
-        })[];
-        bankAccounts: {
-            accountNumber: string;
-            id: string;
-            createdAt: Date;
-            updatedAt: Date;
-            agentId: string;
-            verifiedAt: Date | null;
-            accountHolderName: string;
-            ifscCode: string;
-            bankName: string;
-            isVerified: boolean;
-            isPrimary: boolean;
-            withdrawFreezeUntil: Date | null;
-        }[];
     } & {
         phone: string;
         email: string;
         panNumber: string | null;
         gstNumber: string | null;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -114,7 +57,7 @@ export declare class AgentsService {
         id: string;
         createdAt: Date;
         agentId: string;
-        docType: import(".prisma/client").$Enums.AgentKycDocType;
+        docType: import("@prisma/client").$Enums.AgentKycDocType;
         fileUrl: string;
         storageKey: string;
         verifiedAt: Date | null;
@@ -124,14 +67,14 @@ export declare class AgentsService {
     }>;
     getKycStatus(agentId: string): Promise<{
         agentId: string;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         rejectionReason: string | null;
         approvedAt: Date | null;
         documents: {
             id: string;
             createdAt: Date;
             agentId: string;
-            docType: import(".prisma/client").$Enums.AgentKycDocType;
+            docType: import("@prisma/client").$Enums.AgentKycDocType;
             fileUrl: string;
             storageKey: string;
             verifiedAt: Date | null;
@@ -172,7 +115,7 @@ export declare class AgentsService {
         staff: {
             userId: string;
             id: string;
-            role: import(".prisma/client").$Enums.AgentStaffRole;
+            role: import("@prisma/client").$Enums.AgentStaffRole;
             agentId: string;
             permissions: Prisma.JsonValue | null;
             isActive: boolean;
@@ -186,16 +129,16 @@ export declare class AgentsService {
         user: {
             phone: string | null;
             email: string;
-            status: import(".prisma/client").$Enums.UserStatus;
+            status: import("@prisma/client").$Enums.UserStatus;
             id: string;
             firstName: string;
             lastName: string;
-            role: import(".prisma/client").$Enums.UserRole;
+            role: import("@prisma/client").$Enums.UserRole;
         };
     } & {
         userId: string;
         id: string;
-        role: import(".prisma/client").$Enums.AgentStaffRole;
+        role: import("@prisma/client").$Enums.AgentStaffRole;
         agentId: string;
         permissions: Prisma.JsonValue | null;
         isActive: boolean;
@@ -205,7 +148,7 @@ export declare class AgentsService {
     updateStaffRole(agentId: string, staffId: string, input: UpdateStaffRoleInput): Promise<{
         userId: string;
         id: string;
-        role: import(".prisma/client").$Enums.AgentStaffRole;
+        role: import("@prisma/client").$Enums.AgentStaffRole;
         agentId: string;
         permissions: Prisma.JsonValue | null;
         isActive: boolean;
@@ -215,7 +158,7 @@ export declare class AgentsService {
     removeStaff(agentId: string, staffId: string): Promise<{
         userId: string;
         id: string;
-        role: import(".prisma/client").$Enums.AgentStaffRole;
+        role: import("@prisma/client").$Enums.AgentStaffRole;
         agentId: string;
         permissions: Prisma.JsonValue | null;
         isActive: boolean;
@@ -226,20 +169,19 @@ export declare class AgentsService {
     getWalletStatement(agentId: string, page?: number, limit?: number, fromDate?: string, toDate?: string): Promise<{
         entries: {
             entryType: "CREDIT" | "DEBIT";
-            accountType: import(".prisma/client").$Enums.LedgerEntryType;
+            accountType: import("@prisma/client").$Enums.LedgerEntryType;
             amount: number;
-            balanceAfter: number;
+            referenceId: string;
             debitAmount: number;
             creditAmount: number;
             postedAt: string;
-            type: import(".prisma/client").$Enums.LedgerEntryType;
+            type: import("@prisma/client").$Enums.LedgerEntryType;
             id: string;
             agentId: string | null;
             idempotencyKey: string | null;
             bookingId: string | null;
             currency: string;
             cancellationId: string | null;
-            referenceId: string | null;
             description: string;
             batchId: string;
             refundId: string | null;
@@ -253,19 +195,19 @@ export declare class AgentsService {
     }>;
     initiateTopup(agentId: string, input: InitiateTopupInput): Promise<{
         topup: {
-            status: import(".prisma/client").$Enums.TopupStatus;
+            status: import("@prisma/client").$Enums.TopupStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: Prisma.Decimal;
+            gatewayPaymentId: string | null;
+            completedAt: Date | null;
             agentId: string;
             idempotencyKey: string | null;
-            amount: Prisma.Decimal;
             gateway: string;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
-            completedAt: Date | null;
         };
         isIdempotent: boolean;
         gateway?: undefined;
@@ -275,41 +217,41 @@ export declare class AgentsService {
         merchantTxnId?: undefined;
     } | {
         topup: {
-            status: import(".prisma/client").$Enums.TopupStatus;
+            status: import("@prisma/client").$Enums.TopupStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: Prisma.Decimal;
+            gatewayPaymentId: string | null;
+            completedAt: Date | null;
             agentId: string;
             idempotencyKey: string | null;
-            amount: Prisma.Decimal;
             gateway: string;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
-            completedAt: Date | null;
         };
-        gateway: "RAZORPAY";
+        gateway: "CASHFREE";
         checkoutUrl: string | undefined;
         upiIntentUrl: string | undefined;
         sdkPayload: Record<string, unknown> | undefined;
         merchantTxnId: string;
         isIdempotent: boolean;
     }>;
-    confirmTopup(merchantTxnId: string, gatewayPaymentId: string, agentId: string): Promise<{
-        status: import(".prisma/client").$Enums.TopupStatus;
+    confirmTopup(merchantTxnId: string, gatewayPaymentId: string | undefined, agentId: string, source?: 'webhook' | 'client' | 'recovery'): Promise<{
+        status: import("@prisma/client").$Enums.TopupStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
+        merchantTxnId: string;
+        amount: Prisma.Decimal;
+        gatewayPaymentId: string | null;
+        completedAt: Date | null;
         agentId: string;
         idempotencyKey: string | null;
-        amount: Prisma.Decimal;
         gateway: string;
         gatewayOrderId: string | null;
-        gatewayPaymentId: string | null;
-        merchantTxnId: string;
         webhookVerified: boolean;
-        completedAt: Date | null;
     } | null>;
     getBookingHistory(agentId: string, filters: {
         page?: number;
@@ -352,6 +294,11 @@ export declare class AgentsService {
                 reversedAt: Date | null;
                 reversalAmt: Prisma.Decimal | null;
             } | null;
+            refunds: {
+                status: import("@prisma/client").$Enums.RefundStatus;
+                amount: Prisma.Decimal;
+                destination: import("@prisma/client").$Enums.RefundDestination;
+            }[];
             passengers: {
                 name: string;
                 id: string;
@@ -368,7 +315,7 @@ export declare class AgentsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -430,7 +377,7 @@ export declare class AgentsService {
             operatorName: string;
             route: string | undefined;
             travelDate: string;
-            bookingStatus: import(".prisma/client").$Enums.BookingStatus;
+            bookingStatus: import("@prisma/client").$Enums.BookingStatus;
             grossFare: number;
             baseFareForCommission: number;
             commissionRate: number;

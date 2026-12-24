@@ -1,11 +1,16 @@
+import agentSession from './agentSession';
+import { BookingsController } from '../bookings/bookings.controller';
+import { createBookingSchema } from '../bookings/bookings.validation';
+import { validate, idempotencyMiddleware } from '../../app/middleware';
 import { Router } from 'express';
 import { AgentsController } from './agents.controller';
 import { authenticate } from '../../app/middleware/auth';
 import {
-  requireAgentContext,
+  requireAgentContext, requireAgentKycApproved,
   requireAgentRoles,
 } from './agents.middleware';
-import { AgentStaffRole } from '@prisma/client';
+import { z } from 'zod';
+import { AgentStaffRole, BookingStatus } from '@prisma/client';
 
 const router = Router();
 const controller = AgentsController.getInstance();
@@ -13,6 +18,7 @@ const controller = AgentsController.getInstance();
 // ---------------------------------------------------------------------------
 // Public Endpoints
 // ---------------------------------------------------------------------------
+router.use('/session', agentSession);
 router.post('/register', controller.register);
 
 
@@ -21,6 +27,21 @@ router.post('/register', controller.register);
 // ---------------------------------------------------------------------------
 router.use(authenticate);
 router.use(requireAgentContext);
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+});
+const reportQuery = z.object({
+  page: z.coerce.number().int().min(1).max(1000000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  status: z.enum(BookingStatus).optional(),
+  fromDate: z.union([z.iso.date(), z.iso.datetime({offset:true})]).optional(),
+  toDate: z.union([z.iso.date(), z.iso.datetime({offset:true})]).optional(),
+}).refine(q => !q.fromDate || !q.toDate || Date.parse(q.fromDate) <= Date.parse(q.toDate), 'Invalid date range');
+router.use(['/reports', '/wallet/statement'], validate({ query: reportQuery }));
+router.post('/bookings', requireAgentKycApproved,
+  requireAgentRoles(AgentStaffRole.OWNER, AgentStaffRole.MANAGER, AgentStaffRole.BOOKING_AGENT), idempotencyMiddleware(),
+  validate({ body: createBookingSchema }), new BookingsController().createBooking);
 router.post('/wallet/topup/confirm', controller.confirmTopup);
 router.post('/wallet/topup/:merchantTxnId/confirm', controller.confirmTopup);
 

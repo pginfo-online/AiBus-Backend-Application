@@ -28,6 +28,16 @@ express.Router = new Proxy(original, {
     return record(Reflect.construct(target, args));
   },
 });
+// Inspect the same Zod middleware as the server. Controllers may have additional validation.
+const validation = require("../dist/app/middleware/validation");
+const validate = validation.validate;
+const schemas = new WeakMap();
+validation.validate = function (input) {
+  const handler = validate(input);
+  schemas.set(handler, input);
+  return handler;
+};
+const details = {};
 const modules = [
   "health",
   "auth",
@@ -41,6 +51,7 @@ const modules = [
   "cancellations",
   "tickets",
   "coupons",
+  "support",
   "agents",
   "admin",
 ];
@@ -50,8 +61,22 @@ function walk(router, prefix) {
     const name = (prefix + path).replace(/\/$/, "");
     if (handler) walk(handler, name);
     else
-      for (const method of Object.keys(route.methods))
-        seen.add(method.toUpperCase() + " " + name);
+      for (const method of Object.keys(route.methods)) {
+        const key = method.toUpperCase() + " " + name;
+        seen.add(key);
+        if (process.argv.includes("--schemas")) {
+          details[key] = {};
+          for (const layer of route.stack) {
+            const schema = schemas.get(layer.handle);
+            for (const [part, value] of Object.entries(schema || {})) {
+              details[key][part] = require("zod").toJSONSchema(value, {
+                io: "input",
+                unrepresentable: "any",
+              });
+            }
+          }
+        }
+      }
   }
 }
 for (const name of modules) {
@@ -60,4 +85,9 @@ for (const name of modules) {
   ).default;
   walk(router, (name === "health" ? "/api/" : "/api/v1/") + name);
 }
-process.stdout.write([...seen].sort().join("\n") + "\n", () => process.exit(0));
+process.stdout.write(
+  process.argv.includes("--schemas")
+    ? JSON.stringify(details)
+    : [...seen].sort().join("\n") + "\n",
+  () => process.exit(0),
+);

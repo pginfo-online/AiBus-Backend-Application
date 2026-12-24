@@ -21,11 +21,11 @@ export declare class HoldsService {
         ttlSeconds: number;
         totalFare: number;
         seats: {
+            seatNo: string;
             seatTypeId: number;
             fare: number;
             baseFare: number;
             serviceTax: number;
-            seatNo: string;
             gender: "M" | "F";
             age: number;
             name: string;
@@ -34,7 +34,7 @@ export declare class HoldsService {
     }>;
     getHold(holdId: string, userId?: string): Promise<{
         userId: string | null;
-        status: import(".prisma/client").$Enums.HoldStatus;
+        status: import("@prisma/client").$Enums.HoldStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;

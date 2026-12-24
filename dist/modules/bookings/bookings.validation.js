@@ -39,8 +39,8 @@ exports.createBookingSchema = zod_1.z.object({
     useWallet: zod_1.z.boolean().optional().default(false),
 });
 exports.createCheckoutSessionSchema = exports.createBookingSchema.extend({
-    gateway: zod_1.z.enum(['RAZORPAY', 'AUTO']).default('RAZORPAY').optional(),
-    paymentMode: zod_1.z.string().optional(),
+    gateway: zod_1.z.enum(['CASHFREE', 'AUTO']).default('CASHFREE').optional(),
+    paymentMode: zod_1.z.enum(['UPI', 'CARD', 'NETBANKING', 'WALLET', 'ALL']).optional(),
     redirectUrl: zod_1.z.string().optional(),
 });
 exports.cancelBookingSchema = zod_1.z

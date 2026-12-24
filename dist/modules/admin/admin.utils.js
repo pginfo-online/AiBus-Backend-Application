@@ -6,6 +6,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildPagination = buildPagination;
 exports.buildPaginationMeta = buildPaginationMeta;
+exports.parseDateBoundary = parseDateBoundary;
 exports.buildDateRangeFilter = buildDateRangeFilter;
 exports.buildDateFilter = buildDateFilter;
 exports.buildSearchFilter = buildSearchFilter;
@@ -15,13 +16,14 @@ exports.generateTicketNumber = generateTicketNumber;
 exports.generateCouponCode = generateCouponCode;
 exports.isValidEnumValue = isValidEnumValue;
 exports.sendAdminPaginated = sendAdminPaginated;
+const errors_1 = require("../../shared/errors");
 /**
  * Build Prisma-compatible pagination parameters from query input.
  * Enforces sane defaults and max limits for security.
  */
 function buildPagination(input) {
-    const page = Math.max(1, input.page || 1);
-    const limit = Math.min(Math.max(1, input.limit || 20), 100); // Max 100 per page
+    const page = Math.max(1, Number(input.page) || 1);
+    const limit = Math.min(Math.max(1, Number(input.limit) || 20), 100);
     const skip = (page - 1) * limit;
     return { skip, take: limit, page, limit };
 }
@@ -29,15 +31,41 @@ function buildPagination(input) {
  * Build pagination meta from total count and pagination result.
  */
 function buildPaginationMeta(total, pagination) {
-    const totalPages = Math.ceil(total / pagination.limit);
+    const totalPages = Math.max(1, Math.ceil(total / pagination.limit));
+    const hasNext = pagination.page < Math.ceil(total / pagination.limit);
+    const hasPrev = pagination.page > 1;
     return {
         page: pagination.page,
         limit: pagination.limit,
         total,
-        totalPages,
-        hasNext: pagination.page < totalPages,
-        hasPrev: pagination.page > 1,
+        totalPages: Math.ceil(total / pagination.limit),
+        hasNext,
+        hasPrev,
+        hasNextPage: hasNext,
+        hasPrevPage: hasPrev,
     };
+}
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * Parse a date string into a deterministic Date boundary.
+ * - Date-only strings (`YYYY-MM-DD`) expand to start (`00:00:00.000Z`) or end (`23:59:59.999Z`) of day.
+ * - Full ISO date-time strings preserve their exact instant.
+ */
+function parseDateBoundary(value, boundary) {
+    const trimmed = value.trim();
+    let parsed;
+    if (DATE_ONLY_REGEX.test(trimmed)) {
+        parsed = new Date(boundary === 'start'
+            ? `${trimmed}T00:00:00.000Z`
+            : `${trimmed}T23:59:59.999Z`);
+    }
+    else {
+        parsed = new Date(trimmed);
+    }
+    if (Number.isNaN(parsed.getTime())) {
+        throw new errors_1.ValidationError(`Invalid ${boundary}Date format: '${value}'`);
+    }
+    return parsed;
 }
 /**
  * Build a Prisma date range filter.
@@ -48,13 +76,13 @@ function buildDateRangeFilter(input) {
         return undefined;
     const filter = {};
     if (input.startDate) {
-        filter.gte = new Date(input.startDate);
+        filter.gte = parseDateBoundary(input.startDate, 'start');
     }
     if (input.endDate) {
-        // Set to end of day
-        const end = new Date(input.endDate);
-        end.setHours(23, 59, 59, 999);
-        filter.lte = end;
+        filter.lte = parseDateBoundary(input.endDate, 'end');
+    }
+    if (filter.gte && filter.lte && filter.gte > filter.lte) {
+        throw new errors_1.ValidationError('startDate cannot be later than endDate');
     }
     return filter;
 }
@@ -62,18 +90,10 @@ function buildDateRangeFilter(input) {
  * Build a field-targeted Prisma date filter object.
  */
 function buildDateFilter(startDate, endDate, field = 'createdAt') {
-    if (!startDate && !endDate)
+    const range = buildDateRangeFilter({ startDate, endDate });
+    if (!range)
         return undefined;
-    const filter = {};
-    if (startDate) {
-        filter.gte = new Date(startDate);
-    }
-    if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        filter.lte = end;
-    }
-    return { [field]: filter };
+    return { [field]: range };
 }
 // ---------------------------------------------------------------------------
 // Search filter

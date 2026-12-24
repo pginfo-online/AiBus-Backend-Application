@@ -11,6 +11,8 @@ export interface PaginationMeta {
     totalPages: number;
     hasNext: boolean;
     hasPrev: boolean;
+    hasNextPage: boolean;
+    hasPrevPage: boolean;
 }
 export interface PaginationResult {
     skip: number;
@@ -20,14 +22,7 @@ export interface PaginationResult {
 }
 export interface PaginatedResult<T> {
     items: T[];
-    pagination: {
-        total: number;
-        page: number;
-        limit: number;
-        totalPages: number;
-        hasNextPage: boolean;
-        hasPrevPage: boolean;
-    };
+    pagination: PaginationMeta;
 }
 /**
  * Build Prisma-compatible pagination parameters from query input.
@@ -42,6 +37,12 @@ export interface DateRangeInput {
     startDate?: string;
     endDate?: string;
 }
+/**
+ * Parse a date string into a deterministic Date boundary.
+ * - Date-only strings (`YYYY-MM-DD`) expand to start (`00:00:00.000Z`) or end (`23:59:59.999Z`) of day.
+ * - Full ISO date-time strings preserve their exact instant.
+ */
+export declare function parseDateBoundary(value: string, boundary: 'start' | 'end'): Date;
 /**
  * Build a Prisma date range filter.
  * Returns undefined if neither date is provided.

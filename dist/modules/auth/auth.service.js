@@ -132,19 +132,8 @@ class AuthService {
         if (!tokenRecord) {
             throw new errors_1.AuthenticationError('Refresh token not found');
         }
-        // 3. Check for reuse attack: if token was already revoked, check short cluster grace window first
+        // No reusable copies of refresh tokens in Redis.
         if (tokenRecord.revokedAt) {
-            if ((0, redis_1.isRedisAvailable)()) {
-                try {
-                    const graceRaw = await (0, redis_1.getRedisClient)().get(`refresh:grace:${tokenHash}`);
-                    if (graceRaw) {
-                        return JSON.parse(graceRaw);
-                    }
-                }
-                catch {
-                    // Fall through to strict reuse handling
-                }
-            }
             await prisma.refreshToken.updateMany({
                 where: { familyId: tokenRecord.familyId },
                 data: { revokedAt: new Date() },
@@ -158,25 +147,16 @@ class AuthService {
         if (tokenRecord.user.status !== client_1.UserStatus.ACTIVE) {
             throw new errors_1.AuthenticationError('Account is not active');
         }
-        // 5. Revoke the used refresh token atomically (Token Rotation)
-        const rotated = await prisma.refreshToken.updateMany({
-            where: { id: tokenRecord.id, revokedAt: null },
-            data: { revokedAt: new Date() },
+        // Roll back revocation if replacement issuance fails.
+        return prisma.$transaction(async (tx) => {
+            const rotated = await tx.refreshToken.updateMany({
+                where: { id: tokenRecord.id, revokedAt: null },
+                data: { revokedAt: new Date() },
+            });
+            if (!rotated.count)
+                throw new errors_1.AuthenticationError('Refresh token already used. Please log in again.');
+            return this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress, tx);
         });
-        if (!rotated.count) {
-            throw new errors_1.AuthenticationError('Refresh token already used. Please log in again.');
-        }
-        // 6. Generate next token in the same token family and cache briefly for multi-worker concurrency
-        const nextTokens = await this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress);
-        if ((0, redis_1.isRedisAvailable)()) {
-            try {
-                await (0, redis_1.getRedisClient)().set(`refresh:grace:${tokenHash}`, JSON.stringify(nextTokens), 'EX', 5);
-            }
-            catch {
-                // Non-fatal
-            }
-        }
-        return nextTokens;
     }
     async logout(rawRefreshToken) {
         const tokenHash = this.hashToken(rawRefreshToken);
@@ -186,8 +166,7 @@ class AuthService {
             data: { revokedAt: new Date() },
         });
     }
-    async generateTokenPair(userId, role, familyId, deviceInfo, ipAddress) {
-        const prisma = (0, database_1.getPrismaClient)();
+    async generateTokenPair(userId, role, familyId, deviceInfo, ipAddress, prisma = (0, database_1.getPrismaClient)()) {
         const tokenFamily = familyId || (0, uuid_1.v4)();
         const tokenId = (0, uuid_1.v4)();
         // Access token (15 mins)
@@ -297,22 +276,27 @@ class AuthService {
             throw this.otpStorageUnavailable();
         this.memoryOtpStore.set(phone, record);
     }
-    async deleteOtpRecord(phone) {
+    // A concurrent request or resend must not allow a second use of the same code.
+    async consumeOtp(phone, expected) {
         if ((0, redis_1.isRedisAvailable)()) {
             try {
-                const redis = (0, redis_1.getRedisClient)();
-                await redis.del(`otp:${phone}`);
-                return;
+                const consumed = await (0, redis_1.getRedisClient)().eval(`
+          local raw = redis.call('GET', KEYS[1])
+          if not raw then return 0 end
+          local record = cjson.decode(raw)
+          if record.hash ~= ARGV[1] or record.expiresAt ~= tonumber(ARGV[2])
+            or record.attempts >= 5 or record.expiresAt <= tonumber(ARGV[3]) then return 0 end
+          return redis.call('DEL', KEYS[1])
+        `, 1, `otp:${phone}`, expected.hash, String(expected.expiresAt), String(Date.now()));
+                return consumed === 1;
             }
             catch (error) {
-                if (env_1.isProduction) {
-                    throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
-                }
+                throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
             }
         }
         if (env_1.isProduction)
             throw this.otpStorageUnavailable();
-        this.memoryOtpStore.delete(phone);
+        return this.memoryOtpStore.get(phone) === expected && this.memoryOtpStore.delete(phone);
     }
     async incrementOtpAttempts(phone, currentRecord) {
         if ((0, redis_1.isRedisAvailable)()) {
@@ -323,6 +307,7 @@ class AuthService {
           local raw = redis.call("GET", KEYS[1])
           if not raw then return -1 end
           local rec = cjson.decode(raw)
+          if rec.hash ~= ARGV[2] or rec.expiresAt ~= tonumber(ARGV[3]) then return -1 end
           local attempts = (rec.attempts or 0) + 1
           rec.attempts = attempts
           local ttl = redis.call("TTL", KEYS[1])
@@ -336,7 +321,7 @@ class AuthService {
           return attempts
         `;
                 const ttlFallback = Math.max(1, Math.floor((currentRecord.expiresAt - Date.now()) / 1000));
-                const res = Number(await redis.eval(lua, 1, key, String(ttlFallback)));
+                const res = Number(await redis.eval(lua, 1, key, String(ttlFallback), currentRecord.hash, String(currentRecord.expiresAt)));
                 if (res >= 0)
                     return res;
                 return 5;
@@ -491,7 +476,6 @@ class AuthService {
         }
         // 2. Check maximum verification attempts (max 5)
         if (record.attempts >= 5) {
-            await this.deleteOtpRecord(cleanPhone);
             throw new errors_1.AuthenticationError('Maximum verification attempts exceeded. Please request a new OTP.');
         }
         // 3. Verify OTP hash
@@ -503,11 +487,13 @@ class AuthService {
             throw new errors_1.AuthenticationError(`Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`);
         }
         // 4. Invalidate OTP immediately upon successful verification
-        await this.deleteOtpRecord(cleanPhone);
+        if (!(await this.consumeOtp(cleanPhone, record))) {
+            throw new errors_1.AuthenticationError('Code expired or already used');
+        }
         const prisma = (0, database_1.getPrismaClient)();
         // 5. Lookup user by phone
         let user = await prisma.user.findFirst({
-            where: { phone: cleanPhone },
+            where: { phone: cleanPhone, phoneVerified: true },
         });
         let isNewUser = false;
         if (!user) {
@@ -517,14 +503,7 @@ class AuthService {
                 where: { email: syntheticEmail },
             });
             if (existingEmailUser) {
-                user = await prisma.user.update({
-                    where: { id: existingEmailUser.id },
-                    data: {
-                        phone: cleanPhone,
-                        phoneVerified: true,
-                        status: client_1.UserStatus.ACTIVE,
-                    },
-                });
+                throw new errors_1.AuthenticationError('Phone account requires review');
             }
             else {
                 isNewUser = true;
@@ -547,12 +526,6 @@ class AuthService {
         else {
             if (user.status !== client_1.UserStatus.ACTIVE) {
                 throw new errors_1.AuthenticationError('Your account is suspended or inactive');
-            }
-            if (!user.phoneVerified) {
-                user = await prisma.user.update({
-                    where: { id: user.id },
-                    data: { phoneVerified: true },
-                });
             }
         }
         // 6. Generate session JWT token pair

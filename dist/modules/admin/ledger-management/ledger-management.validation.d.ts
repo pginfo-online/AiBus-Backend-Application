@@ -4,6 +4,7 @@ export declare const listLedgerQuerySchema: z.ZodObject<{
     limit: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     agentId: z.ZodOptional<z.ZodString>;
     bookingId: z.ZodOptional<z.ZodString>;
+    search: z.ZodOptional<z.ZodString>;
     type: z.ZodOptional<z.ZodEnum<{
         AGENT_WALLET_DEBIT: "AGENT_WALLET_DEBIT";
         AGENT_WALLET_CREDIT: "AGENT_WALLET_CREDIT";
@@ -19,6 +20,8 @@ export declare const listLedgerQuerySchema: z.ZodObject<{
     }>>;
     fromDate: z.ZodOptional<z.ZodString>;
     toDate: z.ZodOptional<z.ZodString>;
+    startDate: z.ZodOptional<z.ZodString>;
+    endDate: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export type ListLedgerQuery = z.infer<typeof listLedgerQuerySchema>;
 export declare const manualAdjustmentBodySchema: z.ZodObject<{

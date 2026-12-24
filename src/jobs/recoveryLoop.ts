@@ -17,7 +17,7 @@ export async function recoverTransactions() {
   // bounded scans. The recovery work itself can fan out afterward.
   const payments = await db.payment.findMany({
         where: {
-          gateway: "RAZORPAY",
+          gateway: "CASHFREE",
           status: { in: ["PENDING", "PROCESSING", "FAILED", "TIMED_OUT"] },
           nextCheckAt: { lt: new Date() },
           createdAt: { gt: new Date(Date.now() - 86400000) },
@@ -40,8 +40,8 @@ export async function recoverTransactions() {
         where: {
           destination: "ORIGINAL_PAYMENT_METHOD",
           status: { in: ["PENDING", "PROCESSING", "FAILED"] },
-          retryCount: { lt: 10 },
-          payment: { gateway: "RAZORPAY" },
+          OR: [{retryCount: {lt: 10}}, {status: 'PROCESSING', gatewayRefundId: {not: null}}],
+          payment: { gateway: "CASHFREE" },
           updatedAt: { lt: cutoff },
         },
         orderBy: { updatedAt: "asc" },
@@ -75,7 +75,34 @@ export async function recoverTransactions() {
         take: 10,
         select: { id: true },
       });
+  const recent = {gt: new Date(Date.now()-86_400_000), lt: cutoff};
+  const customers = await db.customerTopup.findMany({
+    where: {completedAt: null, createdAt: recent, nextCheckAt: {lt: new Date()}},
+    orderBy: {nextCheckAt: 'asc'}, take: 20,
+  });
+  const agents = await db.walletTopup.findMany({
+    where: {gateway: 'CASHFREE', status: {in: ['INITIATED', 'PAYMENT_PENDING']}, createdAt: recent, updatedAt: {lt: cutoff}},
+    orderBy: {updatedAt: 'asc'}, take: 20,
+  });
   const tasks = [
+    ...customers.map(order => async () => {
+      const claimed = await db.customerTopup.updateMany({
+        where: {merchantTxnId: order.merchantTxnId, nextCheckAt: order.nextCheckAt, completedAt: null},
+        data: {nextCheckAt: new Date(Date.now()+Math.min(3600000, Date.now()-order.createdAt.getTime()))},
+      });
+      if (!claimed.count) return;
+      const {UsersService} = await import('../modules/users/users.service');
+      await UsersService.getInstance().settleWalletTopup(order.merchantTxnId, undefined, undefined, true);
+    }),
+    ...agents.map(order => async () => {
+      const claimed = await db.walletTopup.updateMany({
+        where: {id: order.id, updatedAt: order.updatedAt, status: order.status},
+        data: {updatedAt: new Date()},
+      });
+      if (!claimed.count) return;
+      const {AgentsService} = await import('../modules/agents/agents.service');
+      await AgentsService.getInstance().confirmTopup(order.merchantTxnId, undefined, order.agentId, 'recovery');
+    }),
     ...tickets.map(
       (ticket) => async () => {
         try {
@@ -166,7 +193,7 @@ export function startRecoveryLoop() {
     if (running || stopped) return;
     running = true;
     const lockKey = "lock:recovery_loop";
-    const lockOwner = `worker-${process.pid}`;
+    const lockOwner = crypto.randomUUID();
     let hasLock = true;
     try {
       if (isRedisAvailable()) {

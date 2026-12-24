@@ -11,6 +11,8 @@ export const listOperatorsQuerySchema = z.object({
   status: z.enum(['ACTIVE', 'SUSPENDED', 'PENDING_REVIEW', 'DEACTIVATED']).optional(),
   city: z.string().trim().optional(),
   state: z.string().trim().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
   sortBy: z.enum(['name', 'code', 'totalBookings', 'totalRevenue', 'createdAt']).optional().default('name'),
   sortOrder: z.enum(['asc', 'desc']).optional().default('asc'),
 }).strict();

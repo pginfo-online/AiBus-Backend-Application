@@ -4,9 +4,9 @@ services:
     runtime: node
     plan: starter
     region: singapore
-    buildCommand: npm install --include=dev && npx prisma generate && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
-    healthCheckPath: /health/live
+    healthCheckPath: /health/ready
     autoDeploy: true
     envVars:
       - key: NODE_ENV
@@ -59,11 +59,19 @@ services:
         value: 15000
       - key: GDS_CONNECT_TIMEOUT_MS
         value: 5000
-      - key: RAZORPAY_KEY_ID
+      - key: CASHFREE_CLIENT_ID
         sync: false
-      - key: RAZORPAY_KEY_SECRET
+      - key: CASHFREE_CLIENT_SECRET
         sync: false
-      - key: RAZORPAY_WEBHOOK_SECRET
+      - key: CASHFREE_URL
+        value: https://api.cashfree.com
+      - key: CASHFREE_RETURN_URL
+        sync: false
+      - key: CASHFREE_NOTIFY_URL
+        sync: false
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: SMS_GATEWAY_URL
         sync: false
       - key: SMS_GATEWAY_MOBILE
         sync: false

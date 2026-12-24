@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
 import { getPrismaClient } from "../../infrastructure/database";
-import { getRedisClient, isRedisAvailable } from "../../infrastructure/redis";
 import { PaymentOrchestrator } from "../../infrastructure/payments";
-import { RazorpayAdapter } from "../../infrastructure/payments/adapters/RazorpayAdapter";
 import { ProfileInput, WalletTopupIntentInput, WalletTopupVerifyInput } from "./users.validation";
 import { NotFoundError, ValidationError, AuthorizationError } from "../../shared/errors";
 
@@ -111,7 +109,7 @@ export class UsersService {
     }
 
     const amount = Math.round(Number(input.amount) * 100) / 100;
-    const merchantTxnId = `WTOPUP-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+    const merchantTxnId = `WTOPUP-${crypto.randomUUID()}`;
 
     const intent = await PaymentOrchestrator.getInstance().createPaymentIntent(
       {
@@ -130,21 +128,12 @@ export class UsersService {
           merchantTxnId,
         },
       },
-      "RAZORPAY"
+      "CASHFREE"
     );
 
-    if (isRedisAvailable() && intent.gatewayOrderId) {
-      try {
-        await getRedisClient().set(
-          `wallet:topup:${intent.gatewayOrderId}`,
-          JSON.stringify({ userId, amount, merchantTxnId }),
-          "EX",
-          1800
-        );
-      } catch {
-        // Non-fatal; verify also checks Razorpay payment/order
-      }
-    }
+    await prisma.customerTopup.create({
+      data: { merchantTxnId, userId, amount },
+    });
 
     return {
       merchantTxnId: intent.merchantTxnId,
@@ -157,92 +146,34 @@ export class UsersService {
   }
 
   public async verifyWalletTopup(userId: string, input: WalletTopupVerifyInput) {
+    if (input.merchantTxnId !== input.gatewayOrderId) throw new AuthorizationError("Wallet order mismatch");
+    await this.settleWalletTopup(input.merchantTxnId, input.gatewayPaymentId, userId);
+    return this.getWallet(userId);
+  }
+
+  public async settleWalletTopup(merchantTxnId: string, gatewayPaymentId?: string, owner?: string, recovery = false) {
     const prisma = getPrismaClient();
-    const idempotencyKey = `wallet-topup:${input.gatewayPaymentId}`;
-
-    if (!input.merchantTxnId.startsWith("WTOPUP-")) {
-      throw new AuthorizationError("Invalid wallet top-up transaction reference");
-    }
-
-    // 1. Check idempotency first
-    const existingTx = await prisma.walletTransaction.findUnique({
-      where: { idempotencyKey },
+    const order = await prisma.customerTopup.findUnique({ where: { merchantTxnId } });
+    if (!order || (owner && order.userId !== owner)) throw new NotFoundError("Wallet order not found");
+    if (order.completedAt) return;
+    const { userId } = order;
+    const verified = await PaymentOrchestrator.getInstance().verifyPayment("CASHFREE", {
+      merchantTxnId, gatewayOrderId: merchantTxnId, gatewayPaymentId, customerId: userId,
     });
-    if (existingTx) {
-      if (existingTx.userId !== userId) {
-        throw new AuthorizationError("Payment does not belong to this account");
-      }
-      return this.getWallet(userId);
+    if (recovery && !verified.success) return;
+    const creditAmount = Number(order.amount);
+    if (!verified.success || !verified.gatewayPaymentId || verified.amount !== creditAmount) {
+      throw new ValidationError("Wallet payment is not confirmed");
     }
-
-    // 2. Reject any Razorpay order/payment already bound to a bus booking payment
-    const conflictingBookingPayment = await prisma.payment.findFirst({
-      where: {
-        OR: [
-          { gatewayOrderId: input.gatewayOrderId },
-          { gatewayPaymentId: input.gatewayPaymentId },
-        ],
-      },
-      select: { id: true },
-    });
-    if (conflictingBookingPayment) {
-      throw new AuthorizationError("Payment order belongs to a booking, not a wallet top-up");
-    }
-
-    // 3. Verify order binding in Redis or directly from Razorpay Order notes
-    let orderBound = false;
-    if (isRedisAvailable()) {
-      try {
-        const raw = await getRedisClient().get(`wallet:topup:${input.gatewayOrderId}`);
-        if (raw) {
-          const bound = JSON.parse(raw) as { userId: string; amount: number; merchantTxnId: string };
-          if (bound.userId !== userId || bound.merchantTxnId !== input.merchantTxnId) {
-            throw new AuthorizationError("Wallet top-up order does not belong to this user");
-          }
-          orderBound = true;
-        }
-      } catch (err) {
-        if (err instanceof AuthorizationError) throw err;
-      }
-    }
-
-    if (!orderBound) {
-      const order = await new RazorpayAdapter().fetchOrder(input.gatewayOrderId);
-      if (
-        !order ||
-        order.notes?.purpose !== "CUSTOMER_WALLET_TOPUP" ||
-        order.notes?.userId !== userId ||
-        (order.receipt && order.receipt !== input.merchantTxnId)
-      ) {
-        throw new AuthorizationError("Wallet top-up order could not be verified for this account");
-      }
-    }
-
-    // 4. Cryptographically verify Razorpay signature + fetch captured payment
-    const verified = await PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
-      merchantTxnId: input.merchantTxnId,
-      gatewayOrderId: input.gatewayOrderId,
-      gatewayPaymentId: input.gatewayPaymentId,
-      gatewaySignature: input.gatewaySignature,
-    });
-
-    if (!verified.success || verified.status !== "SUCCESS" || !verified.amount) {
-      throw new ValidationError("Wallet top-up payment could not be verified as captured");
-    }
-
-    const creditAmount = Math.round(Number(verified.amount) * 100) / 100;
-    if (creditAmount <= 0) {
-      throw new ValidationError("Invalid top-up amount");
-    }
-
+    const idempotencyKey = `wallet-topup:${verified.gatewayPaymentId}`;
     // 4. Atomically credit wallet and record transaction
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
-      const duplicate = await tx.walletTransaction.findUnique({
-        where: { idempotencyKey },
+      const claimed = await tx.customerTopup.updateMany({
+        where: { merchantTxnId, completedAt: null },
+        data: { completedAt: new Date(), gatewayPaymentId: verified.gatewayPaymentId },
       });
-      if (duplicate) return;
-
+      if (!claimed.count) return;
       const updatedUser = await tx.user.update({
         where: { id: userId },
         data: { walletBalance: { increment: creditAmount } },
@@ -255,73 +186,12 @@ export class UsersService {
           amount: creditAmount,
           balanceAfter: updatedUser.walletBalance,
           referenceType: "WALLET_TOPUP",
-          referenceId: verified.gatewayPaymentId || input.gatewayOrderId,
-          description: `Wallet top-up via Razorpay (${verified.paymentMethod || "Online"})`,
+          referenceId: verified.gatewayPaymentId,
+          description: `Wallet top-up via Cashfree (${verified.paymentMethod || "Online"})`,
           idempotencyKey,
         },
       });
     });
 
-    return this.getWallet(userId);
-  }
-
-  public async verifyWalletTopupFromWebhook(params: {
-    userId: string;
-    merchantTxnId: string;
-    gatewayOrderId: string;
-    gatewayPaymentId: string;
-  }) {
-    const prisma = getPrismaClient();
-    const idempotencyKey = `wallet-topup:${params.gatewayPaymentId}`;
-
-    const existingTx = await prisma.walletTransaction.findUnique({
-      where: { idempotencyKey },
-    });
-    if (existingTx) {
-      return this.getWallet(existingTx.userId);
-    }
-
-    const verified = await PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
-      merchantTxnId: params.merchantTxnId,
-      gatewayOrderId: params.gatewayOrderId,
-      gatewayPaymentId: params.gatewayPaymentId,
-    });
-
-    if (!verified.success || verified.status !== "SUCCESS" || !verified.amount) {
-      throw new ValidationError("Wallet top-up payment could not be verified as captured");
-    }
-
-    const creditAmount = Math.round(Number(verified.amount) * 100) / 100;
-    if (creditAmount <= 0) {
-      throw new ValidationError("Invalid top-up amount");
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM users WHERE id = ${params.userId}::uuid FOR UPDATE`;
-      const duplicate = await tx.walletTransaction.findUnique({
-        where: { idempotencyKey },
-      });
-      if (duplicate) return;
-
-      const updatedUser = await tx.user.update({
-        where: { id: params.userId },
-        data: { walletBalance: { increment: creditAmount } },
-      });
-
-      await tx.walletTransaction.create({
-        data: {
-          userId: params.userId,
-          type: "CREDIT",
-          amount: creditAmount,
-          balanceAfter: updatedUser.walletBalance,
-          referenceType: "WALLET_TOPUP",
-          referenceId: verified.gatewayPaymentId || params.gatewayOrderId,
-          description: `Wallet top-up via Razorpay (${verified.paymentMethod || "Online"})`,
-          idempotencyKey,
-        },
-      });
-    });
-
-    return this.getWallet(params.userId);
   }
 }

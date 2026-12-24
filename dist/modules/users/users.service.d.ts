@@ -7,11 +7,11 @@ export declare class UsersService {
         phone: string | null;
         email: string;
         contactEmail: string | null;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
         emailVerified: boolean;
         phoneVerified: boolean;
         walletBalance: import("@prisma/client/runtime/library").Decimal;
@@ -26,11 +26,11 @@ export declare class UsersService {
         phone: string | null;
         email: string;
         contactEmail: string | null;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
         emailVerified: boolean;
         phoneVerified: boolean;
         walletBalance: import("@prisma/client/runtime/library").Decimal;
@@ -45,7 +45,7 @@ export declare class UsersService {
         walletBalance: number;
         transactions: {
             id: string;
-            type: import(".prisma/client").$Enums.WalletTransactionType;
+            type: import("@prisma/client").$Enums.WalletTransactionType;
             amount: number;
             balanceAfter: number;
             referenceType: string;
@@ -59,14 +59,14 @@ export declare class UsersService {
         gatewayOrderId: string;
         amount: number;
         currency: string;
-        gateway: "RAZORPAY";
+        gateway: "CASHFREE";
         sdkPayload: Record<string, unknown> | undefined;
     }>;
     verifyWalletTopup(userId: string, input: WalletTopupVerifyInput): Promise<{
         walletBalance: number;
         transactions: {
             id: string;
-            type: import(".prisma/client").$Enums.WalletTransactionType;
+            type: import("@prisma/client").$Enums.WalletTransactionType;
             amount: number;
             balanceAfter: number;
             referenceType: string;
@@ -75,23 +75,6 @@ export declare class UsersService {
             createdAt: Date;
         }[];
     }>;
-    verifyWalletTopupFromWebhook(params: {
-        userId: string;
-        merchantTxnId: string;
-        gatewayOrderId: string;
-        gatewayPaymentId: string;
-    }): Promise<{
-        walletBalance: number;
-        transactions: {
-            id: string;
-            type: import(".prisma/client").$Enums.WalletTransactionType;
-            amount: number;
-            balanceAfter: number;
-            referenceType: string;
-            referenceId: string | null;
-            description: string | null;
-            createdAt: Date;
-        }[];
-    }>;
+    settleWalletTopup(merchantTxnId: string, gatewayPaymentId?: string, owner?: string, recovery?: boolean): Promise<void>;
 }
 //# sourceMappingURL=users.service.d.ts.map

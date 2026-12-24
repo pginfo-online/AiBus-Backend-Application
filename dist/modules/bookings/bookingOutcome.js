@@ -4,6 +4,8 @@ exports.settledPaymentStatuses = void 0;
 exports.paymentOutcome = paymentOutcome;
 exports.remainingPaymentStatus = remainingPaymentStatus;
 function paymentOutcome(bookingStatus, paymentStatus) {
+    if (bookingStatus === "CANCELLED")
+        return "CANCELLED";
     if (bookingStatus === "CONFIRMED")
         return "SUCCESS";
     if (["BOOKING_FAILED", "REFUND_PENDING", "REFUNDED"].includes(bookingStatus))

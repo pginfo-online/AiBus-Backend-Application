@@ -43,7 +43,7 @@ export class PaymentManagementController {
 
   public getPaymentStats = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const stats = await this.service.getPaymentStats();
+      const stats = await this.service.getPaymentStats(req.query as any);
       ApiResponse.success(res, stats);
     } catch (error) {
       next(error);

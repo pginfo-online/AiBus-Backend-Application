@@ -15,11 +15,31 @@ class AgentManagementController {
         }
         return AgentManagementController.instance;
     }
+    getAgentStats = async (_req, res, next) => {
+        try {
+            const stats = await this.agentService.getAgentStats();
+            response_1.ApiResponse.success(res, stats);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     listAgents = async (req, res, next) => {
         try {
             const query = req.validatedQuery || req.query;
             const result = await this.agentService.listAgents(query);
             response_1.ApiResponse.success(res, result);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    onboardAgent = async (req, res, next) => {
+        try {
+            const adminId = req.user?.sub || 'SYSTEM';
+            const body = req.body;
+            const result = await this.agentService.onboardAgent(adminId, body);
+            response_1.ApiResponse.created(res, result, 'Partner agent onboarded successfully');
         }
         catch (error) {
             next(error);
@@ -35,6 +55,27 @@ class AgentManagementController {
             next(error);
         }
     };
+    getAgentBookings = async (req, res, next) => {
+        try {
+            const agentId = String(req.params.agentId);
+            const query = req.validatedQuery || req.query;
+            const result = await this.agentService.getAgentBookings(agentId, query);
+            response_1.ApiResponse.success(res, result);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    listWalletTopups = async (req, res, next) => {
+        try {
+            const query = req.validatedQuery || req.query;
+            const result = await this.agentService.listWalletTopups(query);
+            response_1.ApiResponse.success(res, result);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     reviewKyc = async (req, res, next) => {
         try {
             const agentId = String(req.params.agentId);
@@ -42,6 +83,19 @@ class AgentManagementController {
             const body = req.body;
             const result = await this.agentService.reviewKyc(agentId, adminId, body);
             response_1.ApiResponse.success(res, result, `KYC review updated: ${body.action}`);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    reviewKycDocument = async (req, res, next) => {
+        try {
+            const agentId = String(req.params.agentId);
+            const docId = String(req.params.docId);
+            const adminId = req.user?.sub || 'SYSTEM';
+            const body = req.body;
+            const result = await this.agentService.reviewKycDocument(agentId, docId, adminId, body);
+            response_1.ApiResponse.success(res, result, `KYC document review updated: ${body.action}`);
         }
         catch (error) {
             next(error);

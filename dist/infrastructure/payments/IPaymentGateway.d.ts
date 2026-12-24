@@ -1,4 +1,4 @@
-export type GatewayName = 'RAZORPAY';
+export type GatewayName = 'CASHFREE';
 export type PaymentMethodType = 'UPI' | 'CARD' | 'NETBANKING' | 'WALLET' | 'ALL';
 export interface PaymentIntentParams {
     bookingId: string;
@@ -12,6 +12,7 @@ export interface PaymentIntentParams {
     redirectUrl?: string;
     notes?: Record<string, string>;
     isTopup?: boolean;
+    expiresAt?: Date;
     merchantTxnId?: string;
 }
 export interface PaymentIntentResult {
@@ -29,7 +30,7 @@ export interface VerifyPaymentParams {
     merchantTxnId: string;
     gatewayOrderId?: string;
     gatewayPaymentId?: string;
-    gatewaySignature?: string;
+    customerId?: string;
     rawBody?: string;
 }
 export interface PaymentVerificationResult {

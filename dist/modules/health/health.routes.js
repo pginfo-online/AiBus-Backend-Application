@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.healthRouter = void 0;
+const env_1 = require("../../config/env");
 const express_1 = require("express");
 const database_1 = require("../../infrastructure/database");
 const redis_1 = require("../../infrastructure/redis");
@@ -26,7 +27,7 @@ healthRouter.get('/live', (_req, res) => {
  * GET /health/ready
  * Readiness probe — can this instance safely receive traffic?
  * Checks critical dependency (database) and secondary dependency (Redis).
- * Returns 200 if critical database is operational (degraded if Redis is offline).
+ * Production also requires Redis for OTPs and seat locks.
  */
 healthRouter.get('/ready', async (_req, res) => {
     try {
@@ -35,7 +36,7 @@ healthRouter.get('/ready', async (_req, res) => {
             (0, redis_1.checkRedisHealth)(),
         ]);
         // Database is critical for business traffic
-        const isReady = dbHealthy;
+        const isReady = dbHealthy && (!env_1.isProduction || redisHealthy);
         const status = {
             status: isReady ? (redisHealthy ? 'ready' : 'degraded') : 'not_ready',
             timestamp: new Date().toISOString(),
@@ -70,7 +71,7 @@ healthRouter.get('/', async (_req, res) => {
             (0, redis_1.checkRedisHealth)(),
         ]);
         const memUsage = process.memoryUsage();
-        const isOperational = dbHealthy;
+        const isOperational = dbHealthy && (!env_1.isProduction || redisHealthy);
         const status = {
             status: dbHealthy && redisHealthy ? 'healthy' : isOperational ? 'degraded' : 'unhealthy',
             timestamp: new Date().toISOString(),
@@ -88,7 +89,7 @@ healthRouter.get('/', async (_req, res) => {
                 },
                 redis: {
                     status: redisHealthy ? 'ok' : 'unavailable',
-                    critical: false,
+                    critical: env_1.isProduction,
                 },
             },
         };

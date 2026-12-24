@@ -1,3 +1,3 @@
 export * from './IPaymentGateway';
-export * from './adapters/RazorpayAdapter';
+export * from './adapters/CashfreeAdapter';
 export * from './PaymentOrchestrator';

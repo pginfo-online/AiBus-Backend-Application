@@ -35,6 +35,7 @@ export class HoldsService {
     if (env.NODE_ENV === 'production' && !isRedisAvailable()) throw new ProviderError('GDS', 'Seat reservations are temporarily unavailable');
     const prisma = getPrismaClient();
     const requestId = `hold-${uuidv4()}`;
+    input.passengers = input.passengers.map(p => ({...p, seatNo: p.seatNo.trim().toUpperCase()}));
     const requestHash = createHash('sha256').update(JSON.stringify({ passengers: input.passengers.map(({seatNo,name,gender,age}) => ({seatNo,name,gender,age})).sort((a,b)=>a.seatNo.localeCompare(b.seatNo)), pickupId: input.pickupId, dropoffId: input.dropoffId, contact: input.contactInfo, gst: input.gstDetails })).digest('hex');
     const acquiredLocks: string[] = [];
     if (new Set(input.passengers.map((p) => p.seatNo)).size !== input.passengers.length) {
@@ -91,7 +92,7 @@ export class HoldsService {
           const conflict = input.passengers.some((p) =>
             heldSeats.some((hs) => {
               const seat = typeof hs === 'string' ? hs : (hs.SeatNo || hs.seatNo);
-              return String(seat) === String(p.seatNo);
+              return String(seat).trim().toUpperCase() === p.seatNo;
             })
           );
           if (conflict) {
@@ -139,16 +140,9 @@ export class HoldsService {
         throw new ValidationError('Booking window for this service has closed (Booking Valid Till expired)');
       }
 
-      let pickup = chart.BoardingPoints.find((point) => String(point.PickupCode) === input.pickupId);
-      if (!pickup && chart.BoardingPoints.length > 0) {
-        pickup = chart.BoardingPoints[0];
-        input.pickupId = String(pickup.PickupCode);
-      }
-      let dropoff = chart.DroppingPoints.find((point) => String(point.DropoffCode) === input.dropoffId);
-      if (!dropoff && chart.DroppingPoints.length > 0) {
-        dropoff = chart.DroppingPoints[0];
-        input.dropoffId = String(dropoff.DropoffCode);
-      }
+      const pickup = chart.BoardingPoints.find(point => String(point.PickupCode) === input.pickupId);
+      const dropoff = chart.DroppingPoints.find(point => String(point.DropoffCode) === input.dropoffId);
+      if (!pickup || !dropoff) throw new ValidationError('Select valid boarding and dropping points');
       const journey = {
         operatorName: busMeta?.CompanyName ?? chart.CompanyName ?? null,
         busType: busMeta?.BusTypeName ?? chart.BusTypeName ?? null,
@@ -169,7 +163,7 @@ export class HoldsService {
           throw new SeatUnavailableError(`Seat ${passenger.seatNo} is no longer available`);
         }
         return {
-          ...passenger, seatTypeId: seat.seat_type, fare: seat.total_fare,
+          ...passenger, seatNo: String(seat.seat_no), seatTypeId: seat.seat_type, fare: seat.total_fare,
           baseFare: seat.base_fare, serviceTax: seat.service_tax,
         };
       });
@@ -205,34 +199,21 @@ export class HoldsService {
       }
 
       // -----------------------------------------------------------------------
-      // Layer 3: Persist Hold record in database (upsert prevents unique constraint conflicts)
+      // Layer 3: Never overwrite an existing reservation if the provider repeats an ID.
+      const expectedPaise = passengers.reduce((sum, p) => sum + Math.round(p.fare * 100), 0);
+      if (Math.round(gdsResponse.TotalFare * 100) !== expectedPaise || expectedPaise <= 0 ||
+          !Number.isFinite(Number(gdsResponse.ExpiryMinutes)) || Number(gdsResponse.ExpiryMinutes) <= 0)
+        throw new ProviderError('GDS', 'Hold price or expiry changed. Refresh the seat layout.');
       // -----------------------------------------------------------------------
       const ttlSeconds = Math.min(env.SEAT_HOLD_TTL_SECONDS, (gdsResponse.ExpiryMinutes ?? 10) * 60);
       const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
       const strHoldId = String(gdsResponse.HoldId);
 
-      const holdRecord = await prisma.seatHold.upsert({
-        where: {
-          providerName_providerHoldId: {
-            providerName: 'GDS',
-            providerHoldId: strHoldId,
-          },
-        },
-        create: {
+      const holdRecord = await prisma.seatHold.create({
+        data: {
           userId: userId ?? null,
           providerHoldId: strHoldId,
           providerName: 'GDS',
-          status: HoldStatus.ACTIVE,
-          fromCityId: input.fromCityId,
-          toCityId: input.toCityId,
-          journeyDate: input.journeyDate,
-          busId: input.busId,
-          seats: passengers,
-          passengerContext: { journey, requestHash, pickupId: input.pickupId, dropoffId: input.dropoffId, state: input.contactInfo.state ?? null, gstDetails: input.gstDetails ?? null },
-          expiresAt,
-        },
-        update: {
-          userId: userId ?? undefined,
           status: HoldStatus.ACTIVE,
           fromCityId: input.fromCityId,
           toCityId: input.toCityId,

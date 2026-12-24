@@ -1,8 +1,26 @@
-import { ListAgentsQuery, KycReviewBody, SuspendAgentBody, UpdateCreditLimitBody } from './agent-management.validation';
+import { ListAgentsQuery, KycReviewBody, SuspendAgentBody, UpdateCreditLimitBody, OnboardAgentBody, ListAgentTopupsQuery, ListAgentBookingsQuery } from './agent-management.validation';
 export declare class AgentManagementService {
     private static instance;
     private constructor();
     static getInstance(): AgentManagementService;
+    getAgentStats(): Promise<{
+        totalAgents: number;
+        approvedCount: number;
+        pendingKycCount: number;
+        rejectedCount: number;
+        suspendedCount: number;
+        frozenWallets: number;
+        totalCashBalance: number;
+        totalCreditLimit: number;
+        totalCreditUsed: number;
+        totalSpent: number;
+        totalCommission: number;
+        totalB2bBookings: number;
+        totalB2bBookingVolume: number;
+        completedTopupsCount: number;
+        completedTopupsAmount: number;
+        byStatus: Record<string, number>;
+    }>;
     listAgents(query: ListAgentsQuery): Promise<{
         agents: ({
             _count: {
@@ -15,13 +33,15 @@ export declare class AgentManagementService {
                 creditLimit: import("@prisma/client/runtime/library").Decimal;
                 creditUsed: import("@prisma/client/runtime/library").Decimal;
                 isFrozen: boolean;
+                totalSpent: import("@prisma/client/runtime/library").Decimal;
+                totalCommission: import("@prisma/client/runtime/library").Decimal;
             } | null;
         } & {
             phone: string;
             email: string;
             panNumber: string | null;
             gstNumber: string | null;
-            status: import(".prisma/client").$Enums.AgentStatus;
+            status: import("@prisma/client").$Enums.AgentStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -38,12 +58,47 @@ export declare class AgentManagementService {
             suspendedAt: Date | null;
             suspendedReason: string | null;
         })[];
-        pagination: {
-            page: number;
-            limit: number;
-            total: number;
-            totalPages: number;
+        pagination: import("../admin.utils").PaginationMeta;
+    }>;
+    onboardAgent(adminId: string, input: OnboardAgentBody): Promise<{
+        wallet: {
+            version: number;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            agentId: string;
+            cashBalance: import("@prisma/client/runtime/library").Decimal;
+            creditLimit: import("@prisma/client/runtime/library").Decimal;
+            creditUsed: import("@prisma/client/runtime/library").Decimal;
+            isFrozen: boolean;
+            frozenReason: string | null;
+            frozenAt: Date | null;
+            frozenBy: string | null;
+            totalTopups: import("@prisma/client/runtime/library").Decimal;
+            totalSpent: import("@prisma/client/runtime/library").Decimal;
+            totalCommission: import("@prisma/client/runtime/library").Decimal;
+            totalRefunds: import("@prisma/client/runtime/library").Decimal;
         };
+        phone: string;
+        email: string;
+        panNumber: string | null;
+        gstNumber: string | null;
+        status: import("@prisma/client").$Enums.AgentStatus;
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        state: string;
+        city: string;
+        businessName: string;
+        contactPersonName: string;
+        businessAddress: string;
+        pincode: string | null;
+        logoUrl: string | null;
+        rejectionReason: string | null;
+        approvedAt: Date | null;
+        approvedBy: string | null;
+        suspendedAt: Date | null;
+        suspendedReason: string | null;
     }>;
     getAgentDetails(agentId: string): Promise<{
         _count: {
@@ -53,7 +108,7 @@ export declare class AgentManagementService {
             id: string;
             createdAt: Date;
             agentId: string;
-            docType: import(".prisma/client").$Enums.AgentKycDocType;
+            docType: import("@prisma/client").$Enums.AgentKycDocType;
             fileUrl: string;
             storageKey: string;
             verifiedAt: Date | null;
@@ -83,16 +138,16 @@ export declare class AgentManagementService {
             user: {
                 phone: string | null;
                 email: string;
-                status: import(".prisma/client").$Enums.UserStatus;
+                status: import("@prisma/client").$Enums.UserStatus;
                 id: string;
                 firstName: string;
                 lastName: string;
-                role: import(".prisma/client").$Enums.UserRole;
+                role: import("@prisma/client").$Enums.UserRole;
             };
         } & {
             userId: string;
             id: string;
-            role: import(".prisma/client").$Enums.AgentStaffRole;
+            role: import("@prisma/client").$Enums.AgentStaffRole;
             agentId: string;
             permissions: import("@prisma/client/runtime/library").JsonValue | null;
             isActive: boolean;
@@ -118,7 +173,7 @@ export declare class AgentManagementService {
         email: string;
         panNumber: string | null;
         gstNumber: string | null;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -134,13 +189,106 @@ export declare class AgentManagementService {
         approvedBy: string | null;
         suspendedAt: Date | null;
         suspendedReason: string | null;
+    }>;
+    getAgentBookings(agentId: string, query: ListAgentBookingsQuery): Promise<{
+        bookings: ({
+            commissionSnapshot: {
+                id: string;
+                createdAt: Date;
+                agentId: string;
+                bookingId: string;
+                ruleId: string | null;
+                ruleSnapshot: import("@prisma/client/runtime/library").JsonValue;
+                grossFare: import("@prisma/client/runtime/library").Decimal;
+                baseFareForCommission: import("@prisma/client/runtime/library").Decimal;
+                commissionRate: import("@prisma/client/runtime/library").Decimal;
+                commissionAmt: import("@prisma/client/runtime/library").Decimal;
+                netFare: import("@prisma/client/runtime/library").Decimal;
+                reversedAt: Date | null;
+                reversalAmt: import("@prisma/client/runtime/library").Decimal | null;
+            } | null;
+        } & {
+            contactPhone: string;
+            contactEmail: string;
+            version: number;
+            userId: string | null;
+            status: import("@prisma/client").$Enums.BookingStatus;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            agentId: string | null;
+            userType: string;
+            bookingNumber: string;
+            providerName: string;
+            providerHoldId: string | null;
+            providerTicketNo: string | null;
+            providerPnrNo: string | null;
+            fromCityId: number;
+            toCityId: number;
+            fromCityName: string;
+            toCityName: string;
+            journeyDate: string;
+            busId: number;
+            tripId: string;
+            pickupCode: string;
+            pickupLocation: string;
+            pickupTime: string;
+            dropoffCode: string;
+            dropoffLocation: string;
+            dropoffTime: string;
+            operatorName: string;
+            busType: string;
+            totalFare: import("@prisma/client/runtime/library").Decimal;
+            baseFare: import("@prisma/client/runtime/library").Decimal;
+            serviceTax: import("@prisma/client/runtime/library").Decimal;
+            operatorGst: import("@prisma/client/runtime/library").Decimal;
+            convenienceFee: import("@prisma/client/runtime/library").Decimal;
+            discountAmount: import("@prisma/client/runtime/library").Decimal;
+            paidPaymentId: string | null;
+            ticketEnrichedAt: Date | null;
+            walletAmount: import("@prisma/client/runtime/library").Decimal;
+            contactName: string;
+            passengerContext: import("@prisma/client/runtime/library").JsonValue | null;
+            cancellationPolicy: import("@prisma/client/runtime/library").JsonValue | null;
+            pickupSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
+            dropoffSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
+            idempotencyKey: string | null;
+            confirmedAt: Date | null;
+            cancelledAt: Date | null;
+        })[];
+        pagination: import("../admin.utils").PaginationMeta;
+    }>;
+    listWalletTopups(query: ListAgentTopupsQuery): Promise<{
+        topups: ({
+            agent: {
+                phone: string;
+                email: string;
+                id: string;
+                businessName: string;
+            };
+        } & {
+            status: import("@prisma/client").$Enums.TopupStatus;
+            id: string;
+            createdAt: Date;
+            updatedAt: Date;
+            merchantTxnId: string;
+            amount: import("@prisma/client/runtime/library").Decimal;
+            gatewayPaymentId: string | null;
+            completedAt: Date | null;
+            agentId: string;
+            idempotencyKey: string | null;
+            gateway: string;
+            gatewayOrderId: string | null;
+            webhookVerified: boolean;
+        })[];
+        pagination: import("../admin.utils").PaginationMeta;
     }>;
     reviewKyc(agentId: string, adminId: string, body: KycReviewBody): Promise<{
         phone: string;
         email: string;
         panNumber: string | null;
         gstNumber: string | null;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -157,12 +305,24 @@ export declare class AgentManagementService {
         suspendedAt: Date | null;
         suspendedReason: string | null;
     }>;
+    reviewKycDocument(agentId: string, docId: string, adminId: string, body: KycReviewBody): Promise<{
+        id: string;
+        createdAt: Date;
+        agentId: string;
+        docType: import("@prisma/client").$Enums.AgentKycDocType;
+        fileUrl: string;
+        storageKey: string;
+        verifiedAt: Date | null;
+        verifiedBy: string | null;
+        rejectedAt: Date | null;
+        rejectReason: string | null;
+    }>;
     suspendAgent(agentId: string, adminId: string, body: SuspendAgentBody): Promise<{
         phone: string;
         email: string;
         panNumber: string | null;
         gstNumber: string | null;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -184,7 +344,7 @@ export declare class AgentManagementService {
         email: string;
         panNumber: string | null;
         gstNumber: string | null;
-        status: import(".prisma/client").$Enums.AgentStatus;
+        status: import("@prisma/client").$Enums.AgentStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;

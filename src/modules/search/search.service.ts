@@ -73,10 +73,8 @@ export class SearchService {
     let toCityName = commonCityMap[Number(toCityId)] || 'Destination';
 
     try {
-      const cities = await CitiesService.getInstance().getCities();
-      const fromMatch = cities.find((c) => Number(c.CityId || c.providerCityId) === Number(fromCityId));
+      const [fromMatch, toMatch] = await CitiesService.getInstance().getCityPair(fromCityId, toCityId);
       if (fromMatch) fromCityName = fromMatch.name || fromMatch.City;
-      const toMatch = cities.find((c) => Number(c.CityId || c.providerCityId) === Number(toCityId));
       if (toMatch) toCityName = toMatch.name || toMatch.City;
     } catch (err: any) {
       this.searchLogger.warn({ err: err.message }, 'Failed to resolve city names from CitiesService, using fallback');
@@ -100,7 +98,9 @@ export class SearchService {
     const enriched = [...buses];
     const batchSize = 5;
 
-    for (let i = 0; i < buses.length; i += batchSize) {
+    // Bound chart fan-out for large inventories. Checkout always refreshes the selected chart.
+    const limit = Math.min(buses.length, 10);
+    for (let i = 0; i < limit; i += batchSize) {
       const batch = buses.slice(i, i + batchSize);
       const settled = await Promise.allSettled(
         batch.map((bus) =>

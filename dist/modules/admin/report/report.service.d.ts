@@ -23,5 +23,9 @@ export declare class ReportService {
      * Payment transactions & reconciliation report
      */
     getPaymentReport(query: ReportQuery): Promise<any[]>;
+    /**
+     * B2B Commission snapshots report
+     */
+    getCommissionReport(query: ReportQuery): Promise<any[]>;
 }
 //# sourceMappingURL=report.service.d.ts.map

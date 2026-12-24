@@ -73,7 +73,7 @@ function errorHandler(err, req, res, _next) {
     }
     // Handle malformed JSON body
     if (err instanceof SyntaxError && 'body' in err) {
-        logger_1.logger.warn({ requestId, err: err.message }, 'Malformed JSON body in request');
+        logger_1.logger.warn({ requestId }, 'Malformed JSON body in request');
         res.status(400).json({
             success: false,
             error: {
@@ -139,9 +139,9 @@ function errorHandler(err, req, res, _next) {
     // Unexpected error — log full details, return generic message
     logger_1.logger.error({
         requestId,
-        err,
-        stack: err.stack,
-    }, `Unhandled error: ${err.message}`);
+        errorType: err.name,
+        ...(!env_1.isProduction && { err, stack: err.stack }),
+    }, 'Unhandled request error');
     res.status(500).json({
         success: false,
         error: {

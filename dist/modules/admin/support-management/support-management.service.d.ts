@@ -5,11 +5,11 @@ export declare class SupportManagementService {
     private readonly logger;
     static getInstance(): SupportManagementService;
     /**
-     * List support tickets with filters and pagination
+     * List support tickets with filters, date range, and pagination
      */
     listTickets(query: ListTicketsQuery): Promise<PaginatedResult<any>>;
     /**
-     * Get single ticket by ID with full reply history
+     * Get single ticket by ID with full reply history and resolved user/booking metadata
      */
     getTicketById(id: string): Promise<any>;
     /**

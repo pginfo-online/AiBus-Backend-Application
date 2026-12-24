@@ -6,7 +6,7 @@ export const searchBusesSchema = z.object({
   toCityId: z.coerce.number().int().positive('toCityId is required'),
   journeyDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format')
+    .date('journeyDate must be a valid YYYY-MM-DD date')
     .refine((dateStr) => {
       return dateStr >= getTodayIst();
     }, 'journeyDate cannot be in the past'),
@@ -31,7 +31,7 @@ export const searchSingleBusSchema = z.object({
   toCityId: z.coerce.number().int().positive('toCityId is required'),
   journeyDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format'),
+    .date('journeyDate must be a valid YYYY-MM-DD date').refine(value => value >= getTodayIst(), 'journeyDate cannot be in the past'),
   busId: z.coerce.number().int().positive('busId is required'),
 });
 

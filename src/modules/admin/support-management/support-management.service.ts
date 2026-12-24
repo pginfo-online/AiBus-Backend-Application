@@ -7,7 +7,13 @@ import { SupportTicketStatus, SupportTicketPriority } from '@prisma/client';
 import { getPrismaClient } from '../../../infrastructure/database';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError } from '../../../shared/errors';
-import { buildPagination, generateTicketNumber, PaginatedResult } from '../admin.utils';
+import {
+  buildDateFilter,
+  buildPagination,
+  buildPaginationMeta,
+  generateTicketNumber,
+  PaginatedResult,
+} from '../admin.utils';
 import {
   ListTicketsQuery,
   CreateTicketInput,
@@ -27,11 +33,12 @@ export class SupportManagementService {
   }
 
   /**
-   * List support tickets with filters and pagination
+   * List support tickets with filters, date range, and pagination
    */
   public async listTickets(query: ListTicketsQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -63,6 +70,11 @@ export class SupportManagementService {
       where.userId = query.userId;
     }
 
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) {
+      Object.assign(where, dateFilter);
+    }
+
     const orderBy: any = {};
     if (query.sortBy) {
       orderBy[query.sortBy] = query.sortOrder || 'desc';
@@ -85,23 +97,71 @@ export class SupportManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
+    const userIds = Array.from(
+      new Set(
+        tickets
+          .flatMap((t) => [t.userId, t.assignedTo])
+          .filter((v): v is string => Boolean(v))
+      )
+    );
+    const bookingIds = Array.from(
+      new Set(tickets.map((t) => t.bookingId).filter((v): v is string => Boolean(v)))
+    );
+
+    const [users, bookings] = await Promise.all([
+      userIds.length
+        ? prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, email: true, firstName: true, lastName: true, phone: true },
+          })
+        : Promise.resolve([]),
+      bookingIds.length
+        ? prisma.booking.findMany({
+            where: { id: { in: bookingIds } },
+            select: { id: true, bookingNumber: true, operatorName: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const bookingMap = new Map(bookings.map((b) => [b.id, b]));
+
+    const enriched = tickets.map((t) => {
+      const user = t.userId ? userMap.get(t.userId) : undefined;
+      const agent = t.assignedTo ? userMap.get(t.assignedTo) : undefined;
+      const booking = t.bookingId ? bookingMap.get(t.bookingId) : undefined;
+      return {
+        ...t,
+        user: user
+          ? {
+              email: user.email,
+              phone: user.phone,
+              fullName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+            }
+          : undefined,
+        assignedAgent: agent
+          ? {
+              email: agent.email,
+              fullName: `${agent.firstName || ''} ${agent.lastName || ''}`.trim() || agent.email,
+            }
+          : undefined,
+        booking: booking
+          ? {
+              bookingNumber: booking.bookingNumber,
+              operatorName: booking.operatorName,
+            }
+          : undefined,
+      };
+    });
 
     return {
-      items: tickets,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      items: enriched,
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 
   /**
-   * Get single ticket by ID with full reply history
+   * Get single ticket by ID with full reply history and resolved user/booking metadata
    */
   public async getTicketById(id: string): Promise<any> {
     const prisma = getPrismaClient();
@@ -119,7 +179,71 @@ export class SupportManagementService {
       throw new NotFoundError(`Support ticket with ID '${id}' not found`);
     }
 
-    return ticket;
+    const userIds = Array.from(
+      new Set(
+        [
+          ticket.userId,
+          ticket.assignedTo,
+          ...ticket.replies.map((r) => r.authorId),
+        ].filter((v): v is string => Boolean(v))
+      )
+    );
+
+    const [users, booking] = await Promise.all([
+      userIds.length
+        ? prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, email: true, firstName: true, lastName: true, phone: true },
+          })
+        : Promise.resolve([]),
+      ticket.bookingId
+        ? prisma.booking.findUnique({
+            where: { id: ticket.bookingId },
+            select: { id: true, bookingNumber: true, operatorName: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const customer = ticket.userId ? userMap.get(ticket.userId) : undefined;
+    const assigned = ticket.assignedTo ? userMap.get(ticket.assignedTo) : undefined;
+
+    return {
+      ...ticket,
+      user: customer
+        ? {
+            email: customer.email,
+            phone: customer.phone,
+            fullName: `${customer.firstName || ''} ${customer.lastName || ''}`.trim() || customer.email,
+          }
+        : undefined,
+      assignedAgent: assigned
+        ? {
+            email: assigned.email,
+            fullName: `${assigned.firstName || ''} ${assigned.lastName || ''}`.trim() || assigned.email,
+          }
+        : undefined,
+      booking: booking
+        ? {
+            bookingNumber: booking.bookingNumber,
+            operatorName: booking.operatorName,
+          }
+        : undefined,
+      replies: ticket.replies.map((r) => {
+        const sender = userMap.get(r.authorId);
+        return {
+          ...r,
+          senderId: r.authorId,
+          senderRole: r.authorType,
+          sender: sender
+            ? {
+                email: sender.email,
+                fullName: `${sender.firstName || ''} ${sender.lastName || ''}`.trim() || sender.email,
+              }
+            : undefined,
+        };
+      }),
+    };
   }
 
   /**
@@ -231,7 +355,6 @@ export class SupportManagementService {
         },
       });
 
-      // If customer was waiting, switch status to AWAITING_CUSTOMER or IN_PROGRESS
       if (!input.isInternal && ticket.status === SupportTicketStatus.OPEN) {
         await tx.supportTicket.update({
           where: { id: ticketId },

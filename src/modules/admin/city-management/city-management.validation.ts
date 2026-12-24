@@ -9,10 +9,13 @@ export const listCitiesQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).optional().default(20),
   search: z.string().trim().optional(),
   state: z.string().trim().optional(),
+  providerName: z.string().trim().optional(),
   active: z
     .enum(['true', 'false'])
     .optional()
     .transform((val) => (val === undefined ? undefined : val === 'true')),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
   sortBy: z.enum(['name', 'state', 'createdAt', 'active']).optional().default('name'),
   sortOrder: z.enum(['asc', 'desc']).optional().default('asc'),
 }).strict();

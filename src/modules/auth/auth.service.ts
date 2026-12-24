@@ -15,7 +15,7 @@ import {
   ValidationError,
 } from '../../shared/errors';
 import { RegisterInput, LoginInput, SendOtpInput, VerifyOtpInput } from './auth.validation';
-import { UserRole, UserStatus } from '@prisma/client';
+import { Prisma, UserRole, UserStatus } from '@prisma/client';
 
 export interface AuthTokens {
   accessToken: string;
@@ -173,18 +173,8 @@ export class AuthService {
       throw new AuthenticationError('Refresh token not found');
     }
 
-    // 3. Check for reuse attack: if token was already revoked, check short cluster grace window first
+    // No reusable copies of refresh tokens in Redis.
     if (tokenRecord.revokedAt) {
-      if (isRedisAvailable()) {
-        try {
-          const graceRaw = await getRedisClient().get(`refresh:grace:${tokenHash}`);
-          if (graceRaw) {
-            return JSON.parse(graceRaw) as AuthTokens;
-          }
-        } catch {
-          // Fall through to strict reuse handling
-        }
-      }
       await prisma.refreshToken.updateMany({
         where: { familyId: tokenRecord.familyId },
         data: { revokedAt: new Date() },
@@ -201,25 +191,15 @@ export class AuthService {
       throw new AuthenticationError('Account is not active');
     }
 
-    // 5. Revoke the used refresh token atomically (Token Rotation)
-    const rotated = await prisma.refreshToken.updateMany({
-      where: { id: tokenRecord.id, revokedAt: null },
-      data: { revokedAt: new Date() },
+    // Roll back revocation if replacement issuance fails.
+    return prisma.$transaction(async tx => {
+      const rotated = await tx.refreshToken.updateMany({
+        where: { id: tokenRecord.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (!rotated.count) throw new AuthenticationError('Refresh token already used. Please log in again.');
+      return this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress, tx);
     });
-    if (!rotated.count) {
-      throw new AuthenticationError('Refresh token already used. Please log in again.');
-    }
-
-    // 6. Generate next token in the same token family and cache briefly for multi-worker concurrency
-    const nextTokens = await this.generateTokenPair(tokenRecord.userId, tokenRecord.user.role, tokenRecord.familyId, deviceInfo, ipAddress);
-    if (isRedisAvailable()) {
-      try {
-        await getRedisClient().set(`refresh:grace:${tokenHash}`, JSON.stringify(nextTokens), 'EX', 5);
-      } catch {
-        // Non-fatal
-      }
-    }
-    return nextTokens;
   }
 
   public async logout(rawRefreshToken: string): Promise<void> {
@@ -237,9 +217,9 @@ export class AuthService {
     role: UserRole,
     familyId?: string,
     deviceInfo?: string,
-    ipAddress?: string
+    ipAddress?: string,
+    prisma: Prisma.TransactionClient = getPrismaClient()
   ): Promise<AuthTokens> {
-    const prisma = getPrismaClient();
     const tokenFamily = familyId || uuidv4();
     const tokenId = uuidv4();
 
@@ -363,20 +343,25 @@ export class AuthService {
     this.memoryOtpStore.set(phone, record);
   }
 
-  private async deleteOtpRecord(phone: string): Promise<void> {
+  // A concurrent request or resend must not allow a second use of the same code.
+  private async consumeOtp(phone: string, expected: StoredOtpData): Promise<boolean> {
     if (isRedisAvailable()) {
       try {
-        const redis = getRedisClient();
-        await redis.del(`otp:${phone}`);
-        return;
+        const consumed = await getRedisClient().eval(`
+          local raw = redis.call('GET', KEYS[1])
+          if not raw then return 0 end
+          local record = cjson.decode(raw)
+          if record.hash ~= ARGV[1] or record.expiresAt ~= tonumber(ARGV[2])
+            or record.attempts >= 5 or record.expiresAt <= tonumber(ARGV[3]) then return 0 end
+          return redis.call('DEL', KEYS[1])
+        `, 1, `otp:${phone}`, expected.hash, String(expected.expiresAt), String(Date.now()));
+        return consumed === 1;
       } catch (error) {
-        if (isProduction) {
-          throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
-        }
+        throw this.otpStorageUnavailable(error instanceof Error ? error : undefined);
       }
     }
     if (isProduction) throw this.otpStorageUnavailable();
-    this.memoryOtpStore.delete(phone);
+    return this.memoryOtpStore.get(phone) === expected && this.memoryOtpStore.delete(phone);
   }
 
   private async incrementOtpAttempts(phone: string, currentRecord: StoredOtpData): Promise<number> {
@@ -388,6 +373,7 @@ export class AuthService {
           local raw = redis.call("GET", KEYS[1])
           if not raw then return -1 end
           local rec = cjson.decode(raw)
+          if rec.hash ~= ARGV[2] or rec.expiresAt ~= tonumber(ARGV[3]) then return -1 end
           local attempts = (rec.attempts or 0) + 1
           rec.attempts = attempts
           local ttl = redis.call("TTL", KEYS[1])
@@ -401,7 +387,7 @@ export class AuthService {
           return attempts
         `;
         const ttlFallback = Math.max(1, Math.floor((currentRecord.expiresAt - Date.now()) / 1000));
-        const res = Number(await redis.eval(lua, 1, key, String(ttlFallback)));
+        const res = Number(await redis.eval(lua, 1, key, String(ttlFallback), currentRecord.hash, String(currentRecord.expiresAt)));
         if (res >= 0) return res;
         return 5;
       } catch (error) {
@@ -579,7 +565,6 @@ export class AuthService {
 
     // 2. Check maximum verification attempts (max 5)
     if (record.attempts >= 5) {
-      await this.deleteOtpRecord(cleanPhone);
       throw new AuthenticationError('Maximum verification attempts exceeded. Please request a new OTP.');
     }
 
@@ -596,13 +581,15 @@ export class AuthService {
     }
 
     // 4. Invalidate OTP immediately upon successful verification
-    await this.deleteOtpRecord(cleanPhone);
+    if (!(await this.consumeOtp(cleanPhone, record))) {
+      throw new AuthenticationError('Code expired or already used');
+    }
 
     const prisma = getPrismaClient();
 
     // 5. Lookup user by phone
     let user = await prisma.user.findFirst({
-      where: { phone: cleanPhone },
+      where: { phone: cleanPhone, phoneVerified: true },
     });
     let isNewUser = false;
 
@@ -614,14 +601,7 @@ export class AuthService {
       });
 
       if (existingEmailUser) {
-        user = await prisma.user.update({
-          where: { id: existingEmailUser.id },
-          data: {
-            phone: cleanPhone,
-            phoneVerified: true,
-            status: UserStatus.ACTIVE,
-          },
-        });
+        throw new AuthenticationError('Phone account requires review');
       } else {
         isNewUser = true;
         const randomPassword = crypto.randomBytes(32).toString('hex');
@@ -645,12 +625,6 @@ export class AuthService {
         throw new AuthenticationError('Your account is suspended or inactive');
       }
 
-      if (!user.phoneVerified) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: { phoneVerified: true },
-        });
-      }
     }
 
     // 6. Generate session JWT token pair

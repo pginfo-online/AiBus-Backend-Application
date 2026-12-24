@@ -10,6 +10,8 @@ export const listCouponsQuerySchema = z.object({
   search: z.string().trim().optional(),
   type: z.enum(['PERCENTAGE', 'FLAT', 'CASHBACK']).optional(),
   status: z.enum(['ACTIVE', 'EXPIRED', 'EXHAUSTED', 'DISABLED']).optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
   sortBy: z.enum(['code', 'usedCount', 'validUntil', 'createdAt']).optional().default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
 }).strict();

@@ -4,6 +4,9 @@ require("dotenv").config();
 const env = process.env;
 assert.equal(env.AIBUS_UAT, "book-and-cancel");
 assert.equal(env.GDS_CLIENT_ID, "50");
+assert.equal(env.GDS_PARTNER_BASE_URL, "https://partnerapi.iamgds.com");
+assert.match(new URL(env.DATABASE_URL).pathname, /^\/aibus_uat_[a-z0-9_]+$/);
+assert.equal(new URL(env.REDIS_URL).hostname, "127.0.0.1");
 assert.equal(new URL(env.DATABASE_URL).hostname, "localhost");
 assert.equal(env.GDS_TRANSACTION_BASE_URL, "https://partnertranapi.iamgds.com");
 process.env.LOG_LEVEL = "fatal";
@@ -17,11 +20,11 @@ async function run() {
   assert.match(route.journeyDate, /^\d{4}-\d\d-\d\d$/);
   console.log("Cities", (await g.getCities()).length);
   const bus = (await g.searchBuses(route)).find(
-    (b) => b.RouteBusId === 543 && /Demo Test/.test(b.CompanyName),
+    (b) => /^GDS Demo Testpampa$/.test(b.CompanyName),
   );
   assert(bus);
-  assert((await g.searchBus({ ...route, busId: 543 })).length);
-  const c = await g.getSeatChart(543, route);
+  assert((await g.searchBus({ ...route, busId: bus.RouteBusId })).length);
+  const c = await g.getSeatChart(bus.RouteBusId, route);
   const s = c.Layout.find((s) => s.seat_status === 1 && s.total_fare === 210);
   assert(s && !c.NonRefundable);
   const balance = await g.getBalance();
@@ -30,7 +33,7 @@ async function run() {
     FromCityId: 4562,
     ToCityId: 4292,
     JourneyDate: route.journeyDate,
-    BusId: 543,
+    BusId: bus.RouteBusId,
     PickUpID: c.BoardingPoints[0].PickupCode,
     DropOffID: c.DroppingPoints[0].DropoffCode,
     ContactInfo: {

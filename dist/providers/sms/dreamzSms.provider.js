@@ -67,7 +67,7 @@ class DreamzSmsProvider {
                 simulated: true,
             };
         }
-        if (!env_1.env.SMS_GATEWAY_MOBILE || !env_1.env.SMS_GATEWAY_PASSWORD || !env_1.env.SMS_GATEWAY_APIKEY) {
+        if (!env_1.env.SMS_GATEWAY_URL.startsWith('https://') || !env_1.env.SMS_GATEWAY_MOBILE || !env_1.env.SMS_GATEWAY_PASSWORD || !env_1.env.SMS_GATEWAY_APIKEY) {
             throw new errors_1.AppError({
                 code: 'SMS_NOT_CONFIGURED',
                 message: 'SMS delivery is unavailable',
@@ -98,7 +98,7 @@ class DreamzSmsProvider {
                 });
                 const data = response.data;
                 // Gateway response format: {"status":"000","statusdesc":"success","messageid":"697541910"}
-                const isSuccess = data?.status === '000' || (typeof data === 'string' && data.includes('success'));
+                const isSuccess = data?.status === '000' || (typeof data === 'string' && data.trim().toLowerCase() === 'success');
                 if (!isSuccess) {
                     this.smsLogger.warn({ to: this.maskPhone(cleanPhone), gatewayStatus: data?.status, statusDesc: data?.statusdesc }, 'SMS gateway rejected message dispatch');
                     return {

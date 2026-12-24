@@ -25,6 +25,16 @@ class CommissionManagementController {
             next(error);
         }
     };
+    listSnapshots = async (req, res, next) => {
+        try {
+            const query = req.validatedQuery || req.query;
+            const result = await this.commissionService.listSnapshots(query);
+            response_1.ApiResponse.success(res, result);
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     createRule = async (req, res, next) => {
         try {
             const adminId = req.user?.sub || 'SYSTEM';

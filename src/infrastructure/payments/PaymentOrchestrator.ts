@@ -1,6 +1,5 @@
-import { env } from '../../config/env';
-import { getPrismaClient } from '../database';
-import { logger } from '../logger';
+import { env } from "../../config/env";
+import { logger } from "../logger";
 import {
   IPaymentGateway,
   GatewayName,
@@ -10,12 +9,15 @@ import {
   PaymentVerificationResult,
   ProcessRefundParams,
   RefundResult,
-  WebhookEventNormalized,
-} from './IPaymentGateway';
-import { RazorpayAdapter } from './adapters/RazorpayAdapter';
-import { NotFoundError, ValidationError } from '../../shared/errors';
+} from "./IPaymentGateway";
+import { CashfreeAdapter } from "./adapters/CashfreeAdapter";
+import {
+  NotFoundError,
+  ValidationError,
+  ProviderUnavailableError,
+} from "../../shared/errors";
 
-const orchestratorLogger = logger.child({ module: 'payment-orchestrator' });
+const gatewayLogger = logger.child({ module: "cashfree-gateway" });
 
 interface GatewayHealthState {
   failureCount: number;
@@ -26,24 +28,24 @@ interface GatewayHealthState {
   circuitOpenedAt?: Date;
 }
 
+/**
+ * Single-gateway Cashfree Payment Manager with circuit breaker resilience.
+ * Kept exported as PaymentOrchestrator for backward compatibility across services and tests.
+ */
 export class PaymentOrchestrator {
   private static instance: PaymentOrchestrator;
   private adapters = new Map<GatewayName, IPaymentGateway>();
   private healthStates = new Map<GatewayName, GatewayHealthState>();
-  private configCache: Map<string, any> = new Map();
-  private lastCacheFetchAt = 0;
-  private readonly CACHE_TTL_MS = 30000; // 30 seconds
 
   private constructor() {
-    this.registerAdapter(new RazorpayAdapter());
+    this.registerAdapter(new CashfreeAdapter());
 
-    this.healthStates.set('RAZORPAY', {
+    this.healthStates.set("CASHFREE", {
       failureCount: 0,
       successCount: 0,
       consecutiveFailures: 0,
       isCircuitOpen: false,
     });
-
   }
 
   public static getInstance(): PaymentOrchestrator {
@@ -60,154 +62,117 @@ export class PaymentOrchestrator {
   public getAdapter(gateway: GatewayName): IPaymentGateway {
     const adapter = this.adapters.get(gateway);
     if (!adapter) {
-      throw new NotFoundError(`Payment gateway adapter '${gateway}' not registered`);
+      throw new NotFoundError(
+        `Payment gateway adapter '${gateway}' not registered`,
+      );
     }
     return adapter;
   }
 
   /**
-   * Initialize and seed payment gateway configurations in DB if not present
+   * Startup check confirming Cashfree adapter readiness.
    */
   public async initialize(): Promise<void> {
-    try {
-      const prisma = getPrismaClient();
-      const existing = await prisma.paymentGatewayConfig.findUnique({ where: { gateway: 'RAZORPAY' } });
-
-      if (!existing) {
-        orchestratorLogger.info('Seeding default PaymentGatewayConfig records...');
-
-        // User currently has live Razorpay credentials!
-        // Razorpay is seeded as ENABLED, PRIMARY, with 100% traffic weight.
-        await prisma.paymentGatewayConfig.create({
-          data: {
-            gateway: 'RAZORPAY',
-            name: 'Razorpay Payments (UPI, Cards, NetBanking, Wallets)',
-            isEnabled: true,
-            isPrimary: true,
-            priority: 1,
-            supportedMethods: ['UPI', 'CARD', 'NETBANKING', 'WALLET'],
-            mode: env.RAZORPAY_KEY_ID?.startsWith('rzp_live') ? 'LIVE' : 'TEST',
-            trafficWeight: 100,
-            failureThresholdPct: 15,
-            isHealthy: true,
-          },
-        });
-
-        orchestratorLogger.info('Default PaymentGatewayConfigs successfully seeded (Razorpay active)');
-      }
-
-      await this.refreshConfigCache();
-    } catch (err: any) {
-      orchestratorLogger.warn({ err: err.message }, 'Failed to initialize payment gateway configs in DB');
-    }
+    const adapter = this.getAdapter("CASHFREE");
+    const mode =
+      env.CASHFREE_URL === "https://api.cashfree.com" ? "LIVE" : "TEST";
+    gatewayLogger.info(
+      { configured: adapter.isConfigured(), mode },
+      "Cashfree payment gateway initialized",
+    );
   }
 
   /**
-   * Refreshes gateway configuration cache from DB
-   */
-  public async refreshConfigCache(): Promise<void> {
-    try {
-      const prisma = getPrismaClient();
-      const configs = await prisma.paymentGatewayConfig.findMany({ where: { gateway: 'RAZORPAY' } });
-      this.configCache.clear();
-      for (const c of configs) {
-        this.configCache.set(c.gateway, c);
-      }
-      this.lastCacheFetchAt = Date.now();
-    } catch (err: any) {
-      orchestratorLogger.warn({ err: err.message }, 'Failed to refresh payment gateway config cache from DB');
-    }
-  }
-
-  private async getGatewayConfigs(): Promise<Map<string, any>> {
-    if (Date.now() - this.lastCacheFetchAt > this.CACHE_TTL_MS || this.configCache.size === 0) {
-      await this.refreshConfigCache();
-    }
-    return this.configCache;
-  }
-
-  /**
-   * Resolve the enabled Razorpay adapter
+   * Resolve the Cashfree adapter directly.
    */
   public async resolveGateway(
     requestedGateway?: string,
   ): Promise<IPaymentGateway> {
-    const configs = await this.getGatewayConfigs();
+    if (
+      requestedGateway &&
+      requestedGateway !== "AUTO" &&
+      requestedGateway !== "CASHFREE"
+    ) {
+      throw new ValidationError("Only Cashfree payment gateway is supported");
+    }
 
-    const config = configs.get('RAZORPAY');
-    if (requestedGateway && requestedGateway !== 'AUTO' && requestedGateway !== 'RAZORPAY') {
-      throw new Error('Unsupported payment gateway');
+    const adapter = this.getAdapter("CASHFREE");
+    if (!adapter.isConfigured() || !this.isGatewayHealthy("CASHFREE")) {
+      throw new ProviderUnavailableError("Cashfree");
     }
-    if ((config && (!config.isEnabled || config.mode === 'MAINTENANCE')) || !this.isGatewayHealthy('RAZORPAY')) {
-      throw new Error('Razorpay is temporarily unavailable');
-    }
-    return this.getAdapter('RAZORPAY');
+
+    return adapter;
   }
 
   /**
-   * Create a Razorpay payment intent and track provider availability
+   * Create a Cashfree payment intent and track provider availability.
    */
   public async createPaymentIntent(
     params: PaymentIntentParams,
-    requestedGateway?: string
+    requestedGateway?: string,
   ): Promise<PaymentIntentResult> {
-    const primaryAdapter = await this.resolveGateway(requestedGateway);
+    const adapter = await this.resolveGateway(requestedGateway);
 
     try {
-      const result = await primaryAdapter.createPaymentIntent(params);
-      this.recordSuccess(primaryAdapter.gatewayName);
+      const result = await adapter.createPaymentIntent(params);
+      this.recordSuccess(adapter.gatewayName);
       return result;
-    } catch (primaryErr: any) {
-      orchestratorLogger.error(
+    } catch (primaryErr: unknown) {
+      if (primaryErr instanceof ValidationError) throw primaryErr;
+      const errMessage =
+        primaryErr instanceof Error ? primaryErr.message : "Unknown error";
+      gatewayLogger.error(
         {
-          err: primaryErr.message,
-          gateway: primaryAdapter.gatewayName,
+          err: errMessage,
+          gateway: adapter.gatewayName,
           bookingId: params.bookingId,
         },
-        'Razorpay intent creation failed'
+        "Cashfree intent creation failed",
       );
-      this.recordFailure(primaryAdapter.gatewayName);
+      this.recordFailure(adapter.gatewayName);
 
-      throw new Error(
-        `Payment service temporarily unavailable. Please retry. (${primaryErr.message})`
-      );
+      throw new ProviderUnavailableError("Cashfree");
     }
   }
 
   /**
-   * Unified Payment Verification
+   * Cashfree payment verification.
    */
   public async verifyPayment(
     gatewayHint: GatewayName,
-    params: VerifyPaymentParams
+    params: VerifyPaymentParams,
   ): Promise<PaymentVerificationResult> {
     const adapter = this.getAdapter(gatewayHint);
     return adapter.verifyPayment(params);
   }
 
   /**
-   * Unified Refund Processing
+   * Cashfree refund processing.
    */
   public async processRefund(
     gatewayHint: GatewayName,
-    params: ProcessRefundParams
+    params: ProcessRefundParams,
   ): Promise<RefundResult> {
     const adapter = this.getAdapter(gatewayHint);
     return adapter.processRefund(params);
   }
 
   /**
-   * Circuit Breaker & Health Monitoring
+   * Circuit Breaker & Health Monitoring.
    */
   public isGatewayHealthy(gateway: GatewayName): boolean {
     const state = this.healthStates.get(gateway);
     if (!state) return true;
 
-    // Check circuit open
     if (state.isCircuitOpen) {
-      // 60-second cooldown period before testing recovery (Half-Open)
-      if (state.circuitOpenedAt && Date.now() - state.circuitOpenedAt.getTime() > 60000) {
-        orchestratorLogger.info({ gateway }, 'Gateway circuit entering HALF-OPEN state (canary test)');
+      if (
+        state.circuitOpenedAt &&
+        Date.now() - state.circuitOpenedAt.getTime() > 60000
+      ) {
+        gatewayLogger.info(
+          { gateway },
+          "Cashfree circuit entering HALF-OPEN state (canary test)",
+        );
         return true;
       }
       return false;
@@ -223,7 +188,10 @@ export class PaymentOrchestrator {
       state.consecutiveFailures = 0;
       if (state.isCircuitOpen) {
         state.isCircuitOpen = false;
-        orchestratorLogger.info({ gateway }, 'Gateway recovered — circuit CLOSED');
+        gatewayLogger.info(
+          { gateway },
+          "Cashfree gateway recovered — circuit CLOSED",
+        );
       }
     }
   }
@@ -238,9 +206,9 @@ export class PaymentOrchestrator {
       if (state.consecutiveFailures >= 5 && !state.isCircuitOpen) {
         state.isCircuitOpen = true;
         state.circuitOpenedAt = new Date();
-        orchestratorLogger.error(
+        gatewayLogger.error(
           { gateway, consecutiveFailures: state.consecutiveFailures },
-          'Gateway error threshold breached — CIRCUIT TRIPPED OPEN. '
+          "Cashfree error threshold breached — CIRCUIT TRIPPED OPEN",
         );
       }
     }
@@ -254,53 +222,7 @@ export class PaymentOrchestrator {
     return result;
   }
 
-  // -------------------------------------------------------------------------
-  // Admin Management APIs
-  // -------------------------------------------------------------------------
-
-  public async listGateways(): Promise<any[]> {
-    const prisma = getPrismaClient();
-    const configs = await prisma.paymentGatewayConfig.findMany({ where: { gateway: 'RAZORPAY' } });
-    return configs.map((c) => {
-      const health = this.healthStates.get(c.gateway as GatewayName);
-      return {
-        ...c,
-        isCircuitOpen: health?.isCircuitOpen || false,
-        consecutiveFailures: health?.consecutiveFailures || 0,
-        totalSuccesses: health?.successCount || 0,
-        totalFailures: health?.failureCount || 0,
-      };
-    });
-  }
-
-  public async updateGatewayConfig(gateway: GatewayName, updates: any): Promise<any> {
-    const prisma = getPrismaClient();
-
-    this.getAdapter(gateway);
-
-    const updated = await prisma.paymentGatewayConfig.update({
-      where: { gateway },
-      data: {
-        isEnabled: updates.isEnabled !== undefined ? updates.isEnabled : undefined,
-        isPrimary: updates.isPrimary !== undefined ? updates.isPrimary : undefined,
-        mode: updates.mode !== undefined ? updates.mode : undefined,
-        trafficWeight: updates.trafficWeight !== undefined ? updates.trafficWeight : undefined,
-        supportedMethods: updates.supportedMethods !== undefined ? updates.supportedMethods : undefined,
-        priority: updates.priority !== undefined ? updates.priority : undefined,
-      },
-    });
-
-    await this.refreshConfigCache();
-    return updated;
-  }
-
-  public async toggleGateway(gateway: GatewayName, isEnabled: boolean): Promise<any> {
-    const prisma = getPrismaClient();
-    const updated = await prisma.paymentGatewayConfig.update({
-      where: { gateway },
-      data: { isEnabled },
-    });
-    await this.refreshConfigCache();
-    return updated;
+  public getCashfreeMode(): "LIVE" | "TEST" {
+    return env.CASHFREE_URL === "https://api.cashfree.com" ? "LIVE" : "TEST";
   }
 }

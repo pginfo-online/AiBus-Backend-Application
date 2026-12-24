@@ -28,7 +28,7 @@ function getRedisBaseOptions(): RedisOptions {
   const tlsNeeded = isTlsRequired();
   return {
     password: env.REDIS_PASSWORD || undefined,
-    tls: tlsNeeded ? { rejectUnauthorized: false } : undefined,
+    tls: tlsNeeded ? { rejectUnauthorized: true } : undefined,
     keyPrefix: env.REDIS_KEY_PREFIX,
     maxRetriesPerRequest: null, // Required for BullMQ compatibility
     enableReadyCheck: true,
@@ -154,7 +154,7 @@ export function createBullMQConnection(): Redis {
   const tlsNeeded = isTlsRequired();
   const connection = new Redis(env.REDIS_URL, {
     password: env.REDIS_PASSWORD || undefined,
-    tls: tlsNeeded ? { rejectUnauthorized: false } : undefined,
+    tls: tlsNeeded ? { rejectUnauthorized: true } : undefined,
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
     lazyConnect: true,

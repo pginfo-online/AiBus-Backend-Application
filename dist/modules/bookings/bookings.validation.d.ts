@@ -83,10 +83,16 @@ export declare const createCheckoutSessionSchema: z.ZodObject<{
     couponCode: z.ZodNullable<z.ZodOptional<z.ZodString>>;
     useWallet: z.ZodDefault<z.ZodOptional<z.ZodBoolean>>;
     gateway: z.ZodOptional<z.ZodDefault<z.ZodEnum<{
-        RAZORPAY: "RAZORPAY";
+        CASHFREE: "CASHFREE";
         AUTO: "AUTO";
     }>>>;
-    paymentMode: z.ZodOptional<z.ZodString>;
+    paymentMode: z.ZodOptional<z.ZodEnum<{
+        ALL: "ALL";
+        WALLET: "WALLET";
+        UPI: "UPI";
+        CARD: "CARD";
+        NETBANKING: "NETBANKING";
+    }>>;
     redirectUrl: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export declare const cancelBookingSchema: z.ZodObject<{

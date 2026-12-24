@@ -30,7 +30,7 @@ export function createApp(): Express {
   const app = express();
 
   // 1. Trust proxy for reverse proxies / load balancers
-  app.set('trust proxy', 1);
+  app.set('trust proxy', env.TRUST_PROXY_HOPS || false);
 
   // 2. Request tracing
   app.use(requestIdMiddleware);
@@ -73,7 +73,7 @@ export function createApp(): Express {
     express.json({
       limit: env.REQUEST_BODY_LIMIT,
       verify: (req: any, _res, buf) => {
-        req.rawBody = buf.toString('utf8');
+        if (req.url?.split('?')[0].endsWith('/payments/webhook/cashfree')) req.rawBody = buf.toString('utf8');
       },
     })
   );
@@ -85,6 +85,10 @@ export function createApp(): Express {
     pinoHttp({
       logger,
       genReqId: (req) => (req as any).id,
+      serializers: {
+        req: req => ({id: req.id, method: req.method, path: req.raw?.path?.replace(/\/checkout\/[^/]+$/, '/checkout/:id')}),
+        res: res => ({statusCode: res.statusCode}),
+      },
       autoLogging: {
         ignore: (req) => req.url?.includes('/health') || req.url?.includes('/liveness'),
       },

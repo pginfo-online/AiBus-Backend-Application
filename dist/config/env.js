@@ -17,6 +17,7 @@ const envSchema = zod_1.z.object({
     NODE_ENV: zod_1.z.enum(['development', 'staging', 'production', 'test']).default('development'),
     PORT: zod_1.z.coerce.number().int().positive().default(3000),
     HOST: zod_1.z.string().default('0.0.0.0'),
+    TRUST_PROXY_HOPS: zod_1.z.coerce.number().int().min(0).max(10).default(0),
     API_VERSION: zod_1.z.string().default('v1'),
     APP_NAME: zod_1.z.string().default('aibus-backend'),
     LOG_LEVEL: zod_1.z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
@@ -55,10 +56,13 @@ const envSchema = zod_1.z.object({
     GDS_CLIENT_SECRET: zod_1.z.string().min(1),
     GDS_REQUEST_TIMEOUT_MS: zod_1.z.coerce.number().int().positive().default(15000),
     GDS_CONNECT_TIMEOUT_MS: zod_1.z.coerce.number().int().positive().default(5000),
-    // Razorpay Payment Gateway
-    RAZORPAY_KEY_ID: zod_1.z.string().optional(),
-    RAZORPAY_KEY_SECRET: zod_1.z.string().optional(),
-    RAZORPAY_WEBHOOK_SECRET: zod_1.z.string().optional(),
+    // Credentials are sent only to the two official PG origins.
+    CASHFREE_URL: zod_1.z.enum(['https://sandbox.cashfree.com', 'https://api.cashfree.com']).default('https://sandbox.cashfree.com'),
+    CASHFREE_API_VERSION: zod_1.z.enum(['2025-01-01', '2026-01-01']).default('2025-01-01'),
+    CASHFREE_CLIENT_ID: zod_1.z.string().trim().optional(),
+    CASHFREE_CLIENT_SECRET: zod_1.z.string().trim().optional(),
+    CASHFREE_NOTIFY_URL: zod_1.z.union([zod_1.z.literal(''), zod_1.z.string().url().startsWith('https://')]).optional(),
+    CASHFREE_RETURN_URL: zod_1.z.union([zod_1.z.literal(''), zod_1.z.string().url()]).optional(),
     // Payment Orchestration & Smart Routing Defaults
     PAYMENT_HOLD_CUTOFF_SECONDS: zod_1.z.coerce.number().int().positive().default(90), // 90s cutoff before hold expiry
     // Cloudinary
@@ -69,7 +73,7 @@ const envSchema = zod_1.z.object({
     RESEND_API_KEY: zod_1.z.string().optional(),
     RESEND_FROM_EMAIL: zod_1.z.string().email().default('otp@pginfo.online'),
     // SMS Gateway (Dreamz Technology DLT)
-    SMS_GATEWAY_URL: zod_1.z.string().url().default('http://trans.dreamztechnolgy.org/smsstatuswithid.aspx'),
+    SMS_GATEWAY_URL: zod_1.z.string().url().default('https://sms.example.com/smsstatuswithid.aspx'),
     SMS_GATEWAY_MOBILE: zod_1.z.string().default(''),
     SMS_GATEWAY_PASSWORD: zod_1.z.string().default(''),
     SMS_GATEWAY_APIKEY: zod_1.z.string().default(''),
@@ -112,7 +116,19 @@ function loadEnv() {
         console.error(JSON.stringify(formatted, null, 2));
         process.exit(1);
     }
-    return result.data;
+    const config = result.data;
+    if (config.NODE_ENV === 'production' &&
+        (config.CASHFREE_URL !== 'https://api.cashfree.com' || !config.CASHFREE_CLIENT_ID ||
+            !config.CASHFREE_CLIENT_SECRET || !config.CASHFREE_NOTIFY_URL ||
+            !config.CASHFREE_RETURN_URL?.startsWith('https://'))) {
+        throw new Error('Production requires live Cashfree credentials and HTTPS notify and return URLs');
+    }
+    if (config.NODE_ENV === 'production' && (config.JWT_ACCESS_SECRET === config.JWT_REFRESH_SECRET ||
+        [config.JWT_ACCESS_SECRET, config.JWT_REFRESH_SECRET].some(key => key.startsWith('REPLACE_')) ||
+        !config.SMS_GATEWAY_URL.startsWith('https://') ||
+        [config.SMS_GATEWAY_URL, config.CASHFREE_NOTIFY_URL, config.CASHFREE_RETURN_URL].some(url => url && /(^|\.)example\.com$/.test(new URL(url).hostname))))
+        throw new Error('Production requires distinct JWT secrets, HTTPS SMS and configured callback endpoints');
+    return config;
 }
 exports.env = loadEnv();
 // ---------------------------------------------------------------------------

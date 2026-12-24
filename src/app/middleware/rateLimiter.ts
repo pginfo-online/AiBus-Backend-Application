@@ -1,4 +1,4 @@
-import rateLimit, { MemoryStore, type Options, type Store, type ClientRateLimitInfo } from 'express-rate-limit';
+import rateLimit, { MemoryStore, type Options, type RateLimitRequestHandler, type Store, type ClientRateLimitInfo } from 'express-rate-limit';
 import { env } from '../../config/env';
 import { RateLimitError } from '../../shared/errors';
 import { getRedisClient, isRedisAvailable } from '../../infrastructure/redis';
@@ -66,7 +66,7 @@ class HybridRedisStore implements Store {
   }
 }
 
-export const apiRateLimiter = rateLimit({
+export const apiRateLimiter: RateLimitRequestHandler = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: true,
@@ -77,7 +77,7 @@ export const apiRateLimiter = rateLimit({
   },
 });
 
-export const authRateLimiter = rateLimit({
+export const authRateLimiter: RateLimitRequestHandler = rateLimit({
   windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
   max: env.AUTH_RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: true,

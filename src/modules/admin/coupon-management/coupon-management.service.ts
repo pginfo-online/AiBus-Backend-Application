@@ -7,7 +7,7 @@ import { CouponStatus, CouponType } from '@prisma/client';
 import { getPrismaClient } from '../../../infrastructure/database';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError, ConflictError } from '../../../shared/errors';
-import { buildPagination, PaginatedResult } from '../admin.utils';
+import { buildDateFilter, buildPagination, buildPaginationMeta, PaginatedResult } from '../admin.utils';
 import {
   ListCouponsQuery,
   CreateCouponInput,
@@ -30,7 +30,8 @@ export class CouponManagementService {
    */
   public async listCoupons(query: ListCouponsQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -47,6 +48,11 @@ export class CouponManagementService {
 
     if (query.status) {
       where.status = query.status as CouponStatus;
+    }
+
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) {
+      Object.assign(where, dateFilter);
     }
 
     const orderBy: any = {};
@@ -71,18 +77,9 @@ export class CouponManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
-
     return {
       items: coupons,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 
@@ -254,7 +251,8 @@ export class CouponManagementService {
       throw new NotFoundError(`Coupon with ID '${couponId}' not found`);
     }
 
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const [total, usages] = await Promise.all([
       prisma.couponUsage.count({ where: { couponId } }),
@@ -266,18 +264,53 @@ export class CouponManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
+    const userIds = Array.from(new Set(usages.map((u) => u.userId).filter(Boolean)));
+    const bookingIds = Array.from(new Set(usages.map((u) => u.bookingId).filter((v): v is string => Boolean(v))));
+
+    const [users, bookings] = await Promise.all([
+      userIds.length
+        ? prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, email: true, firstName: true, lastName: true },
+          })
+        : Promise.resolve([]),
+      bookingIds.length
+        ? prisma.booking.findMany({
+            where: { id: { in: bookingIds } },
+            select: { id: true, bookingNumber: true, totalFare: true, status: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const bookingMap = new Map(bookings.map((b) => [b.id, b]));
+
+    const enriched = usages.map((u) => {
+      const user = userMap.get(u.userId);
+      const booking = u.bookingId ? bookingMap.get(u.bookingId) : undefined;
+      return {
+        ...u,
+        discountAmount: Number(u.discount),
+        usedAt: u.appliedAt,
+        user: user
+          ? {
+              email: user.email,
+              fullName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+            }
+          : undefined,
+        booking: booking
+          ? {
+              bookingNumber: booking.bookingNumber,
+              totalFare: Number(booking.totalFare),
+              status: booking.status,
+            }
+          : undefined,
+      };
+    });
 
     return {
-      items: usages,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      items: enriched,
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 }

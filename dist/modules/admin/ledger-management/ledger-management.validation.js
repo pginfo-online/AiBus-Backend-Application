@@ -7,6 +7,7 @@ exports.listLedgerQuerySchema = zod_1.z.object({
     limit: zod_1.z.coerce.number().int().min(1).max(100).default(20),
     agentId: zod_1.z.string().uuid().optional(),
     bookingId: zod_1.z.string().uuid().optional(),
+    search: zod_1.z.string().trim().optional(),
     type: zod_1.z
         .enum([
         'AGENT_WALLET_DEBIT',
@@ -24,6 +25,8 @@ exports.listLedgerQuerySchema = zod_1.z.object({
         .optional(),
     fromDate: zod_1.z.string().optional(),
     toDate: zod_1.z.string().optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
 });
 exports.manualAdjustmentBodySchema = zod_1.z.object({
     agentId: zod_1.z.string().uuid(),

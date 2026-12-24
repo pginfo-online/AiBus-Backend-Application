@@ -15,6 +15,10 @@ export declare const listUsersQuerySchema: z.ZodObject<{
         SUSPENDED: "SUSPENDED";
         DEACTIVATED: "DEACTIVATED";
     }>>;
+    emailVerified: z.ZodPipe<z.ZodOptional<z.ZodEnum<{
+        true: "true";
+        false: "false";
+    }>>, z.ZodTransform<boolean | undefined, "true" | "false" | undefined>>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         email: "email";
         status: "status";

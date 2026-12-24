@@ -43,8 +43,6 @@ const errors_1 = require("../../../shared/errors");
 const admin_utils_1 = require("../admin.utils");
 const constants_1 = require("../../../shared/constants");
 const queues_1 = require("../../../infrastructure/queues");
-const constants_2 = require("../../../shared/constants");
-const client_1 = require("@prisma/client");
 const bookingMgmtLogger = logger_1.logger.child({ module: 'admin-booking-management' });
 class BookingManagementService {
     static instance;
@@ -64,22 +62,48 @@ class BookingManagementService {
         const where = {};
         if (query.status)
             where.status = query.status;
-        if (query.operatorName)
+        if (query.userType === 'AGENT') {
+            where.OR = [
+                ...(where.OR || []),
+                { userType: 'AGENT' },
+                { agentId: { not: null } },
+            ];
+        }
+        else if (query.userType === 'CUSTOMER') {
+            where.userType = 'CUSTOMER';
+            where.agentId = null;
+        }
+        if (query.agentId)
+            where.agentId = query.agentId;
+        if (query.providerName) {
+            where.providerName = { contains: query.providerName, mode: 'insensitive' };
+        }
+        if (query.operatorName) {
             where.operatorName = { contains: query.operatorName, mode: 'insensitive' };
-        if (query.fromCityName)
+        }
+        if (query.fromCityName) {
             where.fromCityName = { contains: query.fromCityName, mode: 'insensitive' };
-        if (query.toCityName)
+        }
+        if (query.toCityName) {
             where.toCityName = { contains: query.toCityName, mode: 'insensitive' };
-        if (query.minAmount || query.maxAmount) {
+        }
+        if (query.minAmount !== undefined || query.maxAmount !== undefined) {
             where.totalFare = {};
-            if (query.minAmount)
+            if (query.minAmount !== undefined)
                 where.totalFare.gte = query.minAmount;
-            if (query.maxAmount)
+            if (query.maxAmount !== undefined)
                 where.totalFare.lte = query.maxAmount;
         }
         const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
         if (dateRange)
             where.createdAt = dateRange;
+        if (query.journeyStartDate || query.journeyEndDate) {
+            where.journeyDate = {};
+            if (query.journeyStartDate)
+                where.journeyDate.gte = query.journeyStartDate;
+            if (query.journeyEndDate)
+                where.journeyDate.lte = query.journeyEndDate;
+        }
         if (query.search) {
             where.OR = [
                 { bookingNumber: { contains: query.search, mode: 'insensitive' } },
@@ -97,10 +121,22 @@ class BookingManagementService {
                     id: true,
                     bookingNumber: true,
                     status: true,
+                    userType: true,
+                    agentId: true,
+                    providerName: true,
                     totalFare: true,
+                    baseFare: true,
+                    serviceTax: true,
+                    convenienceFee: true,
+                    discountAmount: true,
+                    walletAmount: true,
                     fromCityName: true,
                     toCityName: true,
                     journeyDate: true,
+                    pickupLocation: true,
+                    pickupTime: true,
+                    dropoffLocation: true,
+                    dropoffTime: true,
                     operatorName: true,
                     busType: true,
                     contactName: true,
@@ -111,6 +147,9 @@ class BookingManagementService {
                     confirmedAt: true,
                     createdAt: true,
                     userId: true,
+                    agent: {
+                        select: { id: true, businessName: true },
+                    },
                     _count: {
                         select: { seats: true, passengers: true },
                     },
@@ -133,12 +172,22 @@ class BookingManagementService {
             include: {
                 seats: true,
                 passengers: true,
-                payments: true,
+                payments: { omit: { metadata: true, gatewaySignature: true } },
                 ticket: true,
                 cancellations: true,
                 refunds: true,
                 holds: true,
                 providerTransactions: true,
+                agent: {
+                    select: {
+                        id: true,
+                        businessName: true,
+                        email: true,
+                        phone: true,
+                        status: true,
+                    },
+                },
+                commissionSnapshot: true,
                 user: {
                     select: {
                         id: true,
@@ -166,14 +215,12 @@ class BookingManagementService {
             throw new errors_1.NotFoundError('Booking', bookingId);
         const newStatus = data.status;
         const currentStatus = booking.status;
-        // Validate state transition (admin can force transitions not in normal flow)
-        // But still log warnings for unusual transitions
-        const allowedTransitions = constants_1.VALID_BOOKING_TRANSITIONS[currentStatus];
-        if (allowedTransitions && !allowedTransitions.includes(newStatus)) {
-            bookingMgmtLogger.warn({ bookingId, from: currentStatus, to: newStatus, adminId }, 'Admin forcing non-standard booking state transition');
+        const allowed = constants_1.VALID_BOOKING_TRANSITIONS[currentStatus];
+        if (!allowed?.some((status) => status === newStatus) || !['HOLD_FAILED', 'BOOKING_UNKNOWN'].includes(newStatus)) {
+            throw new errors_1.ValidationError('Use the payment, cancellation or reconciliation workflow for this transition');
         }
         const updatedBooking = await prisma.booking.update({
-            where: { id: bookingId },
+            where: { id: bookingId, status: currentStatus, version: booking.version },
             data: {
                 status: newStatus,
                 version: { increment: 1 },
@@ -183,7 +230,6 @@ class BookingManagementService {
                 passengers: true,
             },
         });
-        // Record audit
         await prisma.adminActivityLog.create({
             data: {
                 adminId,
@@ -211,132 +257,40 @@ class BookingManagementService {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await prisma.booking.findUnique({
             where: { id: bookingId },
-            include: { payments: true, seats: true },
+            select: { id: true, userId: true, status: true, bookingNumber: true },
         });
         if (!booking)
             throw new errors_1.NotFoundError('Booking', bookingId);
-        // Only cancel bookings that are in a cancellable state
-        const cancellableStatuses = [
-            client_1.BookingStatus.CONFIRMED,
-            client_1.BookingStatus.HELD,
-            client_1.BookingStatus.PAYMENT_PENDING,
-            client_1.BookingStatus.PAYMENT_SUCCESS,
-            client_1.BookingStatus.BOOKING_REQUESTED,
-        ];
-        if (!cancellableStatuses.includes(booking.status)) {
-            throw new errors_1.ValidationError(`Cannot cancel booking in ${booking.status} status. Cancellable statuses: ${cancellableStatuses.join(', ')}`);
+        if (['CONFIRMED', 'CANCELLATION_REQUESTED', 'CANCELLED'].includes(booking.status)) {
+            if (!data.initiateRefund)
+                throw new errors_1.ValidationError('Ticket cancellation must honor the operator refund');
+            const { CancellationsService } = await Promise.resolve().then(() => __importStar(require('../../cancellations/cancellations.service')));
+            await CancellationsService.getInstance().cancelSeats(bookingId, data.reason, booking.userId ?? undefined);
         }
-        // If the booking is already confirmed with the bus operator, cancel via GDS before marking local DB cancelled
-        if (booking.status === client_1.BookingStatus.CONFIRMED &&
-            booking.providerTicketNo &&
-            booking.seats.some((s) => !s.cancelledAt)) {
-            const activeSeats = booking.seats
-                .filter((s) => !s.cancelledAt)
-                .map((s) => s.seatNo)
-                .join(',');
-            const { GdsAdapter } = await Promise.resolve().then(() => __importStar(require('../../../providers/gds/gdsAdapter')));
-            await GdsAdapter.getInstance().cancelSeats({
-                TicketNo: booking.providerTicketNo,
-                PNR: booking.providerPnrNo || undefined,
-                SeatNos: activeSeats,
+        else if (['HELD', 'PAYMENT_PENDING', 'PAYMENT_FAILED'].includes(booking.status)) {
+            const { releaseExpiredReservation } = await Promise.resolve().then(() => __importStar(require('../../bookings/expireCheckout')));
+            await prisma.$transaction(async (tx) => {
+                await tx.$queryRaw `SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+                await tx.seatHold.updateMany({
+                    where: { bookingId, status: 'ACTIVE' },
+                    data: { status: 'RELEASED', expiresAt: new Date() },
+                });
+                await releaseExpiredReservation(tx, bookingId, 0);
+                const changed = await tx.booking.updateMany({
+                    where: { id: bookingId, status: 'HOLD_EXPIRED' },
+                    data: { status: 'CANCELLED', cancelledAt: new Date(), version: { increment: 1 } },
+                });
+                if (!changed.count)
+                    throw new errors_1.ValidationError('Booking changed during cancellation');
             });
         }
-        const { cancelledBooking, createdRefundId, walletCreditedAmount } = await prisma.$transaction(async (tx) => {
-            const now = new Date();
-            // Update booking status
-            const updated = await tx.booking.update({
-                where: { id: bookingId },
-                data: {
-                    status: client_1.BookingStatus.CANCELLED,
-                    cancelledAt: now,
-                    version: { increment: 1 },
-                },
-                include: { seats: true, passengers: true },
-            });
-            await tx.bookingSeat.updateMany({
-                where: { bookingId, cancelledAt: null },
-                data: { cancelledAt: now },
-            });
-            await tx.seatHold.updateMany({
-                where: { bookingId, status: 'ACTIVE' },
-                data: { status: 'RELEASED' },
-            });
-            await tx.ticket.updateMany({
-                where: { bookingId },
-                data: { status: 'CANCELLED' },
-            });
-            // Create cancellation record
-            const cancellation = await tx.cancellation.create({
-                data: {
-                    bookingId,
-                    userId: booking.userId,
-                    seatNos: booking.seats.map((s) => s.seatNo),
-                    chargePct: 0,
-                    chargeAmt: 0,
-                    refundAmount: booking.totalFare,
-                    totalFare: booking.totalFare,
-                    reason: `Admin cancellation: ${data.reason}`,
-                    status: 'COMPLETED',
-                },
-            });
-            let createdRefundId = null;
-            let walletCreditedAmount = 0;
-            if (data.initiateRefund) {
-                const successPayment = booking.payments.find((p) => p.status === 'SUCCESS');
-                if (successPayment) {
-                    const refundAmount = Number(successPayment.amount);
-                    const isWallet = successPayment.gateway === 'WALLET';
-                    const refund = await tx.refund.create({
-                        data: {
-                            bookingId,
-                            paymentId: successPayment.id,
-                            cancellationId: cancellation.id,
-                            userId: booking.userId,
-                            amount: refundAmount,
-                            status: isWallet ? 'COMPLETED' : 'PENDING',
-                            destination: isWallet ? 'WALLET' : 'ORIGINAL_PAYMENT_METHOD',
-                            reason: `Admin-initiated cancellation: ${data.reason}`,
-                            idempotencyKey: `admin-refund-${bookingId}-${cancellation.id}`,
-                            completedAt: isWallet ? now : null,
-                        },
-                    });
-                    if (isWallet && booking.userId) {
-                        const credited = await tx.user.update({
-                            where: { id: booking.userId },
-                            data: { walletBalance: { increment: refundAmount } },
-                        });
-                        await tx.walletTransaction.create({
-                            data: {
-                                userId: booking.userId,
-                                type: 'REFUND',
-                                amount: refundAmount,
-                                balanceAfter: credited.walletBalance,
-                                referenceType: 'CANCELLATION',
-                                referenceId: cancellation.id,
-                                description: `Admin cancellation refund for ${booking.bookingNumber}`,
-                                idempotencyKey: `admin-wallet-refund-${cancellation.id}`,
-                            },
-                        });
-                        walletCreditedAmount = refundAmount;
-                    }
-                    else if (successPayment.gateway === 'RAZORPAY') {
-                        createdRefundId = refund.id;
-                    }
-                }
-            }
-            return { cancelledBooking: updated, createdRefundId, walletCreditedAmount };
+        else {
+            throw new errors_1.ValidationError('Resolve the payment and operator outcome before cancellation');
+        }
+        const cancelledBooking = await prisma.booking.findUniqueOrThrow({
+            where: { id: bookingId },
+            include: { seats: true, passengers: true },
         });
-        // Queue Razorpay refund job with real Refund record ID
-        if (createdRefundId) {
-            await (0, queues_1.addJob)(constants_2.QueueName.REFUND_PROCESSING, `admin-refund-${createdRefundId}`, {
-                refundId: createdRefundId,
-                bookingId,
-                initiatedBy: adminId,
-            }).catch((err) => {
-                bookingMgmtLogger.error({ err: err.message, bookingId, refundId: createdRefundId }, 'Failed to queue refund job');
-            });
-        }
-        // Audit log
         await prisma.adminActivityLog.create({
             data: {
                 adminId,
@@ -347,15 +301,14 @@ class BookingManagementService {
                 details: {
                     reason: data.reason,
                     initiateRefund: data.initiateRefund,
-                    createdRefundId,
-                    walletCreditedAmount,
+                    status: cancelledBooking.status,
                     bookingNumber: booking.bookingNumber,
                 },
             },
         }).catch((err) => {
             bookingMgmtLogger.error({ err: err.message }, 'Failed to record cancel audit log');
         });
-        bookingMgmtLogger.info({ bookingId, adminId, reason: data.reason }, 'Booking cancelled by admin');
+        bookingMgmtLogger.info({ bookingId, adminId, reason: data.reason }, 'Admin cancellation requested');
         return cancelledBooking;
     }
     /**
@@ -366,14 +319,12 @@ class BookingManagementService {
         const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
         if (!booking)
             throw new errors_1.NotFoundError('Booking', bookingId);
-        // Queue reconciliation job
-        await (0, queues_1.addJob)(constants_2.QueueName.BOOKING_RECONCILIATION, `admin-reconcile-${bookingId}`, {
+        await (0, queues_1.addJob)(constants_1.QueueName.BOOKING_RECONCILIATION, `admin-reconcile-${bookingId}`, {
             bookingId,
             providerHoldId: booking.providerHoldId,
             initiatedBy: adminId,
             isAdminTriggered: true,
         }, { attempts: 3, backoff: { type: 'exponential', delay: 5000 } });
-        // Audit log
         await prisma.adminActivityLog.create({
             data: {
                 adminId,
@@ -397,34 +348,78 @@ class BookingManagementService {
         };
     }
     /**
-     * Get booking statistics.
+     * Get booking statistics (with optional date range & channel filter).
      */
-    async getBookingStats() {
+    async getBookingStats(query = {}) {
         const prisma = (0, database_1.getPrismaClient)();
-        const [statusCounts, todayCount, totalRevenue] = await Promise.all([
+        const baseWhere = {};
+        if (query.userType)
+            baseWhere.userType = query.userType;
+        const dateRange = (0, admin_utils_1.buildDateRangeFilter)({ startDate: query.startDate, endDate: query.endDate });
+        if (dateRange)
+            baseWhere.createdAt = dateRange;
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        const [statusCounts, todayCount, confirmedAgg, b2bCount, b2cCount] = await Promise.all([
             prisma.booking.groupBy({
                 by: ['status'],
                 _count: { id: true },
+                where: baseWhere,
             }),
             prisma.booking.count({
                 where: {
-                    createdAt: {
-                        gte: new Date(new Date().setHours(0, 0, 0, 0)),
-                    },
+                    ...(query.userType ? { userType: query.userType } : {}),
+                    createdAt: { gte: todayStart },
                 },
             }),
             prisma.booking.aggregate({
                 _sum: { totalFare: true },
-                where: { status: 'CONFIRMED' },
+                _count: { id: true },
+                where: { ...baseWhere, status: 'CONFIRMED' },
             }),
+            prisma.booking.count({ where: { ...baseWhere, userType: 'AGENT' } }),
+            prisma.booking.count({ where: { ...baseWhere, userType: 'CUSTOMER' } }),
         ]);
+        const statusMap = {};
+        let totalBookings = 0;
+        for (const s of statusCounts) {
+            statusMap[s.status] = s._count.id;
+            totalBookings += s._count.id;
+        }
+        const confirmedBookings = statusMap.CONFIRMED || 0;
+        const cancelledBookings = statusMap.CANCELLED || 0;
+        const pendingBookings = (statusMap.INITIATED || 0) +
+            (statusMap.HOLD_REQUESTED || 0) +
+            (statusMap.HELD || 0) +
+            (statusMap.PAYMENT_PENDING || 0) +
+            (statusMap.PAYMENT_SUCCESS || 0) +
+            (statusMap.BOOKING_REQUESTED || 0) +
+            (statusMap.BOOKING_UNKNOWN || 0) +
+            (statusMap.CANCELLATION_REQUESTED || 0) +
+            (statusMap.REFUND_PENDING || 0);
+        const failedBookings = (statusMap.HOLD_FAILED || 0) +
+            (statusMap.HOLD_EXPIRED || 0) +
+            (statusMap.PAYMENT_FAILED || 0) +
+            (statusMap.BOOKING_FAILED || 0) +
+            (statusMap.CANCELLATION_FAILED || 0);
+        const totalConfirmedRevenue = Number(confirmedAgg._sum.totalFare || 0);
+        const averageFare = confirmedBookings > 0 ? Math.round((totalConfirmedRevenue / confirmedBookings) * 100) / 100 : 0;
         return {
             statusDistribution: statusCounts.map((s) => ({
                 status: s.status,
                 count: s._count.id,
             })),
+            totalBookings,
+            confirmedBookings,
+            cancelledBookings,
+            pendingBookings,
+            failedBookings,
+            b2bBookings: b2bCount,
+            b2cBookings: b2cCount,
             todayBookings: todayCount,
-            totalConfirmedRevenue: totalRevenue._sum.totalFare || 0,
+            totalConfirmedRevenue,
+            totalRevenue: totalConfirmedRevenue,
+            averageFare,
         };
     }
 }

@@ -24,7 +24,8 @@ class CouponManagementService {
      */
     async listCoupons(query) {
         const prisma = (0, database_1.getPrismaClient)();
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const where = {};
         if (query.search) {
             where.OR = [
@@ -37,6 +38,10 @@ class CouponManagementService {
         }
         if (query.status) {
             where.status = query.status;
+        }
+        const dateFilter = (0, admin_utils_1.buildDateFilter)(query.startDate, query.endDate, 'createdAt');
+        if (dateFilter) {
+            Object.assign(where, dateFilter);
         }
         const orderBy = {};
         if (query.sortBy) {
@@ -59,17 +64,9 @@ class CouponManagementService {
                 },
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
         return {
             items: coupons,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
     /**
@@ -214,7 +211,8 @@ class CouponManagementService {
         if (!coupon) {
             throw new errors_1.NotFoundError(`Coupon with ID '${couponId}' not found`);
         }
-        const { skip, take, page, limit } = (0, admin_utils_1.buildPagination)(query);
+        const pagination = (0, admin_utils_1.buildPagination)(query);
+        const { skip, take } = pagination;
         const [total, usages] = await Promise.all([
             prisma.couponUsage.count({ where: { couponId } }),
             prisma.couponUsage.findMany({
@@ -224,17 +222,49 @@ class CouponManagementService {
                 orderBy: { appliedAt: 'desc' },
             }),
         ]);
-        const totalPages = Math.ceil(total / limit);
+        const userIds = Array.from(new Set(usages.map((u) => u.userId).filter(Boolean)));
+        const bookingIds = Array.from(new Set(usages.map((u) => u.bookingId).filter((v) => Boolean(v))));
+        const [users, bookings] = await Promise.all([
+            userIds.length
+                ? prisma.user.findMany({
+                    where: { id: { in: userIds } },
+                    select: { id: true, email: true, firstName: true, lastName: true },
+                })
+                : Promise.resolve([]),
+            bookingIds.length
+                ? prisma.booking.findMany({
+                    where: { id: { in: bookingIds } },
+                    select: { id: true, bookingNumber: true, totalFare: true, status: true },
+                })
+                : Promise.resolve([]),
+        ]);
+        const userMap = new Map(users.map((u) => [u.id, u]));
+        const bookingMap = new Map(bookings.map((b) => [b.id, b]));
+        const enriched = usages.map((u) => {
+            const user = userMap.get(u.userId);
+            const booking = u.bookingId ? bookingMap.get(u.bookingId) : undefined;
+            return {
+                ...u,
+                discountAmount: Number(u.discount),
+                usedAt: u.appliedAt,
+                user: user
+                    ? {
+                        email: user.email,
+                        fullName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+                    }
+                    : undefined,
+                booking: booking
+                    ? {
+                        bookingNumber: booking.bookingNumber,
+                        totalFare: Number(booking.totalFare),
+                        status: booking.status,
+                    }
+                    : undefined,
+            };
+        });
         return {
-            items: usages,
-            pagination: {
-                total,
-                page,
-                limit,
-                totalPages,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
+            items: enriched,
+            pagination: (0, admin_utils_1.buildPaginationMeta)(total, pagination),
         };
     }
 }

@@ -11,6 +11,8 @@ exports.listCouponsQuerySchema = zod_1.z.object({
     search: zod_1.z.string().trim().optional(),
     type: zod_1.z.enum(['PERCENTAGE', 'FLAT', 'CASHBACK']).optional(),
     status: zod_1.z.enum(['ACTIVE', 'EXPIRED', 'EXHAUSTED', 'DISABLED']).optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
     sortBy: zod_1.z.enum(['code', 'usedCount', 'validUntil', 'createdAt']).optional().default('createdAt'),
     sortOrder: zod_1.z.enum(['asc', 'desc']).optional().default('desc'),
 }).strict();

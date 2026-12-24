@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { CommissionManagementService } from './commission-management.service';
 import {
   ListCommissionRulesQuery,
+  ListCommissionSnapshotsQuery,
   CreateCommissionRuleBody,
   UpdateCommissionRuleBody,
 } from './commission-management.validation';
@@ -24,8 +25,18 @@ export class CommissionManagementController {
 
   public listRules = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const query = (req as any).validatedQuery as ListCommissionRulesQuery || req.query;
+      const query = ((req as any).validatedQuery as ListCommissionRulesQuery) || req.query;
       const result = await this.commissionService.listRules(query);
+      ApiResponse.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public listSnapshots = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const query = ((req as any).validatedQuery as ListCommissionSnapshotsQuery) || req.query;
+      const result = await this.commissionService.listSnapshots(query);
       ApiResponse.success(res, result);
     } catch (error) {
       next(error);

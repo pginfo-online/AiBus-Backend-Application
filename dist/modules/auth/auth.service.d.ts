@@ -31,7 +31,7 @@ export declare class AuthService {
     private generateNumericOtp;
     private getOtpRecord;
     private saveOtpRecord;
-    private deleteOtpRecord;
+    private consumeOtp;
     private incrementOtpAttempts;
     /**
      * Fast onboarding: Request OTP for a phone number

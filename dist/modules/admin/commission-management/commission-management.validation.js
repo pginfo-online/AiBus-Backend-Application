@@ -1,16 +1,40 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateCommissionRuleBodySchema = exports.createCommissionRuleBodySchema = exports.ruleIdParamsSchema = exports.listCommissionRulesQuerySchema = void 0;
+exports.updateCommissionRuleBodySchema = exports.createCommissionRuleBodySchema = exports.ruleIdParamsSchema = exports.listCommissionSnapshotsQuerySchema = exports.listCommissionRulesQuerySchema = void 0;
 const zod_1 = require("zod");
 exports.listCommissionRulesQuerySchema = zod_1.z.object({
     page: zod_1.z.coerce.number().int().min(1).default(1),
     limit: zod_1.z.coerce.number().int().min(1).max(100).default(20),
+    search: zod_1.z.string().trim().optional(),
+    ruleType: zod_1.z
+        .enum([
+        'FLAT_PERCENTAGE',
+        'FLAT_AMOUNT',
+        'TIERED_BOOKING',
+        'OPERATOR_SPECIFIC',
+        'ROUTE_SPECIFIC',
+    ])
+        .optional(),
     agentId: zod_1.z.string().uuid().optional(),
-    operatorName: zod_1.z.string().optional(),
+    operatorName: zod_1.z.string().trim().optional(),
     isActive: zod_1.z
         .enum(['true', 'false'])
         .transform((val) => val === 'true')
         .optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
+});
+exports.listCommissionSnapshotsQuerySchema = zod_1.z.object({
+    page: zod_1.z.coerce.number().int().min(1).default(1),
+    limit: zod_1.z.coerce.number().int().min(1).max(100).default(20),
+    agentId: zod_1.z.string().uuid().optional(),
+    search: zod_1.z.string().trim().optional(),
+    reversedOnly: zod_1.z
+        .enum(['true', 'false'])
+        .transform((val) => val === 'true')
+        .optional(),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
 });
 exports.ruleIdParamsSchema = zod_1.z.object({
     ruleId: zod_1.z.string().uuid(),

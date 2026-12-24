@@ -108,25 +108,8 @@ export function optionalAuth(
   _res: Response,
   next: NextFunction
 ): void {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    next();
-    return;
-  }
-
-  try {
-    const token = authHeader.substring(7);
-    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
-      issuer: env.JWT_ISSUER,
-      algorithms: ['HS256'],
-    }) as TokenPayload;
-    req.user = decoded;
-  } catch {
-    // Token invalid/expired — proceed without user context
-  }
-
-  next();
+  if (req.headers.authorization === undefined) return next();
+  authenticate(req, _res, next);
 }
 
 /** Role hierarchy for comparison */

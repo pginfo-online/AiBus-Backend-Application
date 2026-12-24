@@ -34,7 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PaymentsService = void 0;
-const paymentRedirect_1 = require("./paymentRedirect");
+const expireCheckout_1 = require("../bookings/expireCheckout");
 const bookingOutcome_1 = require("../bookings/bookingOutcome");
 const queues_1 = require("../../infrastructure/queues");
 const constants_1 = require("../../shared/constants");
@@ -45,7 +45,6 @@ const env_1 = require("../../config/env");
 const database_1 = require("../../infrastructure/database");
 const bookings_service_1 = require("../bookings/bookings.service");
 const bookingEvents_1 = require("../bookings/bookingEvents");
-const tickets_service_1 = require("../tickets/tickets.service");
 const errors_1 = require("../../shared/errors");
 const logger_1 = require("../../infrastructure/logger");
 const client_1 = require("@prisma/client");
@@ -55,10 +54,8 @@ const paymentLogger = logger_1.logger.child({ module: "payments-service" });
 class PaymentsService {
     static instance;
     bookingsService;
-    ticketsService;
     constructor() {
         this.bookingsService = bookings_service_1.BookingsService.getInstance();
-        this.ticketsService = tickets_service_1.TicketsService.getInstance();
     }
     static getInstance() {
         if (!PaymentsService.instance) {
@@ -72,17 +69,16 @@ class PaymentsService {
         if (!(await (0, redis_1.acquireLock)(key, owner, 30)))
             throw new errors_1.ConflictError("Payment initiation is in progress");
         try {
-            return await this.createRazorpayIntent(input, userId, resume);
+            return await this.createCashfreeIntent(input, userId, resume);
         }
         finally {
             await (0, redis_1.releaseLock)(key, owner).catch(() => paymentLogger.warn("Could not release payment intent lock"));
         }
     }
-    async createRazorpayIntent(input, userId, resume) {
+    async createCashfreeIntent(input, userId, resume) {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await prisma.booking.findUnique({
             where: { id: input.bookingId },
-            include: { holds: true },
         });
         if (!booking || (booking.userId && booking.userId !== userId)) {
             throw new errors_1.NotFoundError("Booking not found");
@@ -102,7 +98,7 @@ class PaymentsService {
         if (!eligibleStatuses.includes(booking.status)) {
             throw new errors_1.ValidationError(`Cannot initiate payment for booking in status ${booking.status}`);
         }
-        // Verify seat hold validity and enforce cutoff threshold (redBus / AbhiBus practice)
+        // Reject checkout when the remaining hold cannot cover confirmation.
         const latestHold = await prisma.seatHold.findFirst({
             where: { bookingId: booking.id },
             orderBy: { createdAt: "desc" },
@@ -131,13 +127,13 @@ class PaymentsService {
             Date.now() - new Date(existingPayment.createdAt).getTime() >
                 14 * 60 * 1000;
         if (resume && (booking.status !== client_1.BookingStatus.PAYMENT_PENDING || !existingPayment || isExistingExpired ||
-            existingPayment.gateway !== "RAZORPAY" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
+            existingPayment.gateway !== "CASHFREE" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
             existingPayment.gatewayOrderId !== resume.gatewayOrderId)) {
             throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
         }
         if (existingPayment &&
             !isExistingExpired &&
-            existingPayment.gateway === "RAZORPAY") {
+            existingPayment.gateway === "CASHFREE") {
             const meta = existingPayment.metadata || {};
             return {
                 paymentId: existingPayment.id,
@@ -145,6 +141,7 @@ class PaymentsService {
                 amount,
                 currency: "INR",
                 gateway: existingPayment.gateway,
+                expiresAt: latestHold.expiresAt,
                 paymentUrl: meta.paymentUrl ||
                     `/api/v1/payments/checkout/${existingPayment.merchantTxnId}`,
                 upiIntentUrl: meta.upiIntentUrl,
@@ -154,12 +151,14 @@ class PaymentsService {
         }
         // If an existing pending payment has expired, mark it FAILED to allow fresh order generation
         if (existingPayment && isExistingExpired) {
-            await prisma.payment.update({
-                where: { id: existingPayment.id },
+            await prisma.payment.updateMany({
+                where: { id: existingPayment.id, status: client_1.PaymentStatus.PENDING },
                 data: { status: client_1.PaymentStatus.FAILED },
             });
         }
-        // Create the Razorpay order
+        if (existingPayment && !isExistingExpired)
+            throw new errors_1.ConflictError("Previous payment requires reconciliation");
+        // Create the Cashfree order
         const orchestrator = payments_1.PaymentOrchestrator.getInstance();
         const intentResult = await orchestrator.createPaymentIntent({
             bookingId: booking.id,
@@ -169,13 +168,15 @@ class PaymentsService {
             customerName: booking.contactName,
             customerEmail: booking.contactEmail,
             customerPhone: booking.contactPhone,
+            expiresAt: latestHold.expiresAt,
             paymentMode: input.paymentMode,
             redirectUrl: input.redirectUrl,
         }, input.gateway);
         const payment = await prisma.$transaction(async (tx) => {
             const changed = await tx.booking.updateMany({
-                where: { id: booking.id, status: { in: eligibleStatuses } },
-                data: { status: client_1.BookingStatus.PAYMENT_PENDING },
+                where: { id: booking.id, version: booking.version, status: { in: eligibleStatuses },
+                    holds: { some: { id: latestHold.id, status: client_1.HoldStatus.ACTIVE, expiresAt: { gt: new Date() } } } },
+                data: { status: client_1.BookingStatus.PAYMENT_PENDING, version: { increment: 1 } },
             });
             if (!changed.count)
                 throw new errors_1.ConflictError("Booking state changed during payment initiation");
@@ -207,6 +208,7 @@ class PaymentsService {
         }, "Payment intent created successfully via orchestrator");
         return {
             paymentId: payment.id,
+            expiresAt: latestHold.expiresAt,
             merchantTxnId: intentResult.merchantTxnId,
             amount,
             currency: "INR",
@@ -252,24 +254,23 @@ class PaymentsService {
             (!fromWebhook &&
                 (payment.booking.userId
                     ? payment.booking.userId !== userId
-                    : !input.gatewaySignature))) {
+                    : input.gatewayOrderId !== payment.gatewayOrderId))) {
             throw new errors_1.NotFoundError("Payment transaction not found");
         }
         let currentPayment = payment;
-        if ((!bookingOutcome_1.settledPaymentStatuses.includes(payment.status) ||
-            (!fromWebhook && !payment.booking.userId)) &&
-            payment.gateway === "RAZORPAY") {
+        if (!bookingOutcome_1.settledPaymentStatuses.includes(payment.status) &&
+            payment.gateway === "CASHFREE") {
             let verified;
             try {
-                verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment("RAZORPAY", {
+                verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment("CASHFREE", {
                     merchantTxnId: payment.merchantTxnId,
                     gatewayOrderId: payment.gatewayOrderId ?? undefined,
                     gatewayPaymentId: input.gatewayPaymentId ||
                         (payment.status === client_1.PaymentStatus.FAILED ? undefined : payment.gatewayPaymentId || undefined),
-                    gatewaySignature: input.gatewaySignature,
                 });
             }
             catch {
+                paymentLogger.warn({ paymentId: payment.id }, "Cashfree verification deferred to recovery");
                 return {
                     status: "PENDING",
                     payment: { id: payment.id, status: payment.status, gateway: payment.gateway, amount: Number(payment.amount), gatewayPaymentId: payment.gatewayPaymentId },
@@ -283,8 +284,9 @@ class PaymentsService {
                 const createdRefundKeys = [];
                 await prisma.$transaction(async (tx) => {
                     await tx.$queryRaw `SELECT id FROM bookings WHERE id = ${payment.bookingId}::uuid FOR UPDATE`;
+                    await (0, expireCheckout_1.releaseExpiredReservation)(tx, payment.bookingId, 0);
                     // Persist capture even if a hold has expired. A captured payment must never disappear.
-                    await tx.payment.updateMany({
+                    const captured = await tx.payment.updateMany({
                         where: {
                             id: payment.id,
                             status: {
@@ -298,10 +300,11 @@ class PaymentsService {
                         data: {
                             status: client_1.PaymentStatus.SUCCESS,
                             gatewayPaymentId: verified.gatewayPaymentId,
-                            gatewaySignature: input.gatewaySignature,
                             webhookVerified: isWebhookSource || payment.webhookVerified,
                         },
                     });
+                    if (!captured.count)
+                        return;
                     const currentBooking = await tx.booking.findUniqueOrThrow({
                         where: { id: payment.bookingId },
                     });
@@ -336,7 +339,7 @@ class PaymentsService {
                         where: {
                             bookingId: payment.bookingId,
                             id: { not: payment.id },
-                            gateway: "RAZORPAY",
+                            gateway: "CASHFREE",
                             status: {
                                 in: [
                                     client_1.PaymentStatus.SUCCESS,
@@ -367,6 +370,7 @@ class PaymentsService {
                             skipDuplicates: true,
                         });
                         createdRefundKeys.push(key);
+                        return;
                     }
                     await tx.booking.updateMany({
                         where: {
@@ -461,29 +465,26 @@ class PaymentsService {
         };
     }
     /**
-     * Razorpay Webhook Ingestion & Processing
-     * Verifies cryptographic HMAC SHA256 signature and processes captured/failed events
+     * Cashfree Webhook Ingestion & Processing
+     * Authenticates the original body and reconciles successful attempts.
      */
-    async handleRazorpayWebhook(rawBody, headers) {
+    async handleCashfreeWebhook(rawBody, headers) {
         const prisma = (0, database_1.getPrismaClient)();
-        const razorpayAdapter = payments_1.PaymentOrchestrator.getInstance().getAdapter("RAZORPAY");
+        const cashfreeAdapter = payments_1.PaymentOrchestrator.getInstance().getAdapter("CASHFREE");
         if (typeof rawBody !== "string" ||
-            !razorpayAdapter.verifyWebhookSignature(rawBody, headers)) {
-            throw new errors_1.AuthorizationError("Invalid Razorpay webhook signature");
+            !cashfreeAdapter.verifyWebhookSignature(rawBody, headers)) {
+            throw new errors_1.AuthorizationError("Invalid Cashfree webhook signature");
         }
-        const event = razorpayAdapter.parseWebhookPayload(rawBody);
-        if (!event.gatewayOrderId || (event.status !== "SUCCESS" && event.status !== "FAILED")) {
+        const event = cashfreeAdapter.parseWebhookPayload(rawBody);
+        if (!event.gatewayOrderId || event.status !== "SUCCESS") {
             return { status: "IGNORED" };
         }
-        const header = headers["x-razorpay-event-id"];
-        const eventId = typeof header === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(header)
-            ? header
-            : event.eventId;
+        const { eventId } = event;
         await prisma.webhookEvent.createMany({
             data: [
                 {
                     eventId,
-                    gateway: "RAZORPAY",
+                    gateway: "CASHFREE",
                     eventType: event.eventType,
                     verified: true,
                     payload: {
@@ -501,57 +502,33 @@ class PaymentsService {
         if (receipt.processed)
             return { status: "OK" };
         const payment = await prisma.payment.findFirst({
-            where: { gateway: "RAZORPAY", gatewayOrderId: event.gatewayOrderId },
+            where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
         });
-        if (event.status === "FAILED") {
-            if (payment) {
-                const changed = await this.recordFailure(payment, true);
-                if (changed)
-                    (0, bookingEvents_1.emitBookingStatus)({
-                        bookingId: payment.bookingId,
-                        status: client_1.BookingStatus.PAYMENT_FAILED,
-                        paymentStatus: client_1.PaymentStatus.FAILED,
-                        reason: "Payment failed at Razorpay",
-                    });
-            }
-            await prisma.webhookEvent.update({
-                where: { id: receipt.id },
-                data: { processed: true, processedAt: new Date() },
-            });
-            return { status: "OK" };
-        }
         if (payment) {
             const result = await this.verifyPayment({
                 bookingId: payment.bookingId,
                 merchantTxnId: payment.merchantTxnId,
                 gatewayPaymentId: event.gatewayPaymentId,
             }, undefined, true, { source: "webhook" });
-            if (result.status === "PENDING")
+            if (!bookingOutcome_1.settledPaymentStatuses.includes(result.payment.status))
                 throw new Error("Captured payment reconciliation is pending");
         }
         else {
             const topup = await prisma.walletTopup.findFirst({
-                where: { gateway: "RAZORPAY", gatewayOrderId: event.gatewayOrderId },
+                where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
             });
             if (topup) {
                 if (!event.gatewayPaymentId)
                     throw new Error("Topup payment identification pending");
-                await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, event.gatewayPaymentId, topup.agentId);
+                await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, event.gatewayPaymentId, topup.agentId, "webhook");
             }
             else {
-                const raw = event.rawPayload;
-                const notes = raw?.payload?.payment?.entity?.notes || raw?.payload?.order?.entity?.notes;
-                if (notes?.purpose === "CUSTOMER_WALLET_TOPUP" && notes?.userId && event.gatewayPaymentId) {
+                if (event.merchantTxnId.startsWith("WTOPUP-") && event.gatewayPaymentId) {
                     const { UsersService } = await Promise.resolve().then(() => __importStar(require("../users/users.service")));
-                    await UsersService.getInstance().verifyWalletTopupFromWebhook({
-                        userId: notes.userId,
-                        merchantTxnId: notes.merchantTxnId || event.merchantTxnId,
-                        gatewayOrderId: event.gatewayOrderId,
-                        gatewayPaymentId: event.gatewayPaymentId,
-                    });
+                    await UsersService.getInstance().settleWalletTopup(event.merchantTxnId, event.gatewayPaymentId);
                 }
                 else {
-                    throw new Error("Razorpay order is not recorded locally");
+                    throw new Error("Cashfree order is not recorded locally");
                 }
             }
         }
@@ -710,210 +687,38 @@ class PaymentsService {
             commissionEarned: txResult.commissionAmt,
         };
     }
-    /**
-     * Generates a mobile-responsive, secure Razorpay Checkout HTML page
-     * Used by mobile apps and web checkouts to render the official Razorpay payment sheet
-     */
-    async generateCheckoutHtml(merchantTxnId, customRedirectUrl) {
-        const prisma = (0, database_1.getPrismaClient)();
-        const payment = await prisma.payment.findUnique({
+    async generateCheckoutHtml(merchantTxnId, nonce) {
+        const payment = await (0, database_1.getPrismaClient)().payment.findUnique({
             where: { merchantTxnId },
-            include: { booking: true },
+            include: { booking: { select: { status: true, holds: { orderBy: { createdAt: 'desc' }, take: 1 } } } },
         });
-        if (!payment || payment.gateway !== "RAZORPAY") {
-            throw new errors_1.NotFoundError("Razorpay payment not found");
-        }
-        const redirectBase = (0, paymentRedirect_1.paymentRedirect)(customRedirectUrl);
-        const safeRedirectJson = JSON.stringify(redirectBase).replace(/</g, "\\u003c");
-        const safeBookingIdJson = JSON.stringify(payment.bookingId).replace(/</g, "\\u003c");
-        const safeTxnIdJson = JSON.stringify(merchantTxnId).replace(/</g, "\\u003c");
-        const sep = redirectBase.includes("?") ? "&" : "?";
-        const safeHref = `${redirectBase}${sep}status=SUCCESS&merchantTxnId=${encodeURIComponent(merchantTxnId)}&bookingId=${encodeURIComponent(payment.bookingId)}`
-            .replace(/&/g, "&amp;")
-            .replace(/"/g, "&quot;")
-            .replace(/</g, "&lt;");
-        if (payment.status === client_1.PaymentStatus.SUCCESS) {
-            return `<!DOCTYPE html>
-<html>
-<head><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>AiBus Payment Confirmed</title>
-<style>body{background:#051634;color:#fff;font-family:-apple-system,sans-serif;text-align:center;padding:40px;}</style>
-</head>
-<body>
-  <h2 style="color:#10B981;">Payment recorded</h2>
-  <p>Checking operator confirmation for booking #${String(payment.booking.bookingNumber).replace(/[<>&"]/g, "")}.</p>
-  <script>setTimeout(function(){ var b = ${safeRedirectJson}; var s = b.indexOf('?') >= 0 ? '&' : '?'; window.location.href = b + s + "status=SUCCESS&merchantTxnId=" + encodeURIComponent(${safeTxnIdJson}) + "&bookingId=" + encodeURIComponent(${safeBookingIdJson}); }, 1000);</script>
-  <a href="${safeHref}" style="display:inline-block;margin-top:20px;padding:12px 24px;background:#013C9A;color:#fff;text-decoration:none;border-radius:8px;">View booking status</a>
-</body>
-</html>`;
-        }
-        const meta = payment.metadata || {};
-        const sdkPayload = meta.sdkPayload || {
-            key: env_1.env.RAZORPAY_KEY_ID,
-            amount: Math.round(Number(payment.amount) * 100),
-            currency: payment.currency || "INR",
-            name: env_1.env.APP_NAME || "AiBus",
-            description: `Bus Booking #${payment.booking.bookingNumber}`,
-            order_id: payment.gatewayOrderId,
-            prefill: {
-                name: payment.booking.contactName || "",
-                email: payment.booking.contactEmail || "",
-                contact: payment.booking.contactPhone || "",
-            },
-            theme: { color: "#013C9A" },
-        };
-        const { prefill: _prefill, ...publicSdkPayload } = sdkPayload;
-        return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AiBus Secure Checkout</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #051634;
-      color: #FFFFFF;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 24px;
-      text-align: center;
-    }
-    .card {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 16px;
-      padding: 32px 24px;
-      max-width: 400px;
-      width: 100%;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
-    }
-    .brand { font-size: 24px; font-weight: 800; color: #FFFFFF; margin-bottom: 4px; letter-spacing: -0.5px; }
-    .brand span { color: #E11D48; }
-    .subtitle { font-size: 13px; color: #94A3B8; margin-bottom: 24px; }
-    .amount-badge {
-      background: #013C9A;
-      color: #FFFFFF;
-      font-size: 22px;
-      font-weight: 700;
-      padding: 10px 20px;
-      border-radius: 30px;
-      display: inline-block;
-      margin-bottom: 24px;
-    }
-    .spinner {
-      border: 3px solid rgba(255, 255, 255, 0.15);
-      border-top: 3px solid #E11D48;
-      border-radius: 50%;
-      width: 44px;
-      height: 44px;
-      animation: spin 0.8s linear infinite;
-      margin: 0 auto 20px;
-    }
-    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-    .status-text { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
-    .subtext { font-size: 12px; color: #94A3B8; line-height: 1.5; margin-bottom: 24px; }
-    .btn {
-      display: inline-block;
-      background: #E11D48;
-      color: #FFFFFF;
-      text-decoration: none;
-      font-size: 14px;
-      font-weight: 600;
-      padding: 12px 24px;
-      border-radius: 8px;
-      border: none;
-      cursor: pointer;
-      width: 100%;
-    }
-    .btn-secondary {
-      background: transparent;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      color: #CBD5E1;
-      margin-top: 10px;
-    }
-  </style>
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-</head>
-<body>
-  <div class="card">
-    <div class="brand">Ai<span>Bus</span></div>
-    <div class="subtitle">Official Real-Time Ticket Booking</div>
-    <div class="amount-badge">₹${Number(payment.amount).toFixed(2)}</div>
-    <div class="spinner" id="spinner"></div>
-    <div class="status-text" id="status-text">Opening Razorpay Payment Sheet...</div>
-    <div class="subtext" id="sub-text">Please authorize your payment using UPI, Cards, or NetBanking.</div>
-    <button class="btn" id="pay-btn" onclick="openRazorpay()" style="display:none;">Launch Payment</button>
-    <button class="btn btn-secondary" onclick="cancelPayment()">Cancel & Return to App</button>
-  </div>
-
-  <script>
-    var options = ${JSON.stringify(publicSdkPayload).replace(/</g, "\\u003c")};
-    var redirectBase = ${safeRedirectJson};
-    var sep = redirectBase.indexOf('?') >= 0 ? '&' : '?';
-    var bookingId = ${safeBookingIdJson};
-    var merchantTxnId = ${safeTxnIdJson};
-
-    options.handler = function(response) {
-      document.getElementById('spinner').style.display = 'block';
-      document.getElementById('status-text').innerText = 'Payment received! Redirecting...';
-      var targetUrl = redirectBase + sep + "status=SUCCESS" +
-        "&merchantTxnId=" + encodeURIComponent(merchantTxnId) +
-        "&bookingId=" + encodeURIComponent(bookingId) +
-        "&gatewayOrderId=" + encodeURIComponent(response.razorpay_order_id || '') +
-        "&gatewayPaymentId=" + encodeURIComponent(response.razorpay_payment_id || '') +
-        "&gatewaySignature=" + encodeURIComponent(response.razorpay_signature || '');
-      window.location.href = targetUrl;
-    };
-
-    options.modal = {
-      ondismiss: function() {
-        document.getElementById('spinner').style.display = 'none';
-        document.getElementById('pay-btn').style.display = 'block';
-        document.getElementById('status-text').innerText = 'Payment cancelled';
-        document.getElementById('sub-text').innerText = 'You can retry or return to select another method.';
-        var cancelUrl = redirectBase + sep + "status=CANCELLED" +
-          "&merchantTxnId=" + encodeURIComponent(merchantTxnId) +
-          "&bookingId=" + encodeURIComponent(bookingId);
-        window.location.href = cancelUrl;
-      }
-    };
-
-    var rzp = null;
-    function openRazorpay() {
-      try {
-        if (!rzp) {
-          rzp = new Razorpay(options);
-          rzp.on('payment.failed', function(resp) {
-            var failUrl = redirectBase + sep + "status=FAILED" +
-              "&merchantTxnId=" + encodeURIComponent(merchantTxnId) +
-              "&bookingId=" + encodeURIComponent(bookingId) +
-              "&reason=" + encodeURIComponent(resp.error && resp.error.description ? resp.error.description : 'Payment failed');
-            window.location.href = failUrl;
-          });
-        }
-        rzp.open();
-      } catch (err) {
-        document.getElementById('pay-btn').style.display = 'block';
-        document.getElementById('status-text').innerText = 'Unable to open payment modal';
-        document.getElementById('sub-text').innerText = err.message || 'Please tap Launch Payment to retry.';
-      }
-    }
-
-    function cancelPayment() {
-      window.location.href = redirectBase + sep + "status=CANCELLED&merchantTxnId=" + encodeURIComponent(merchantTxnId) + "&bookingId=" + encodeURIComponent(bookingId);
-    }
-
-    // Auto-launch on load
-    window.addEventListener('load', function() {
-      setTimeout(openRazorpay, 300);
-    });
-  </script>
-</body>
-</html>`;
+        const hold = payment?.booking.holds[0];
+        const sdk = payment?.metadata?.sdkPayload;
+        if (payment?.gateway !== 'CASHFREE' || payment.status !== 'PENDING' ||
+            payment.booking.status !== 'PAYMENT_PENDING' || hold?.status !== 'ACTIVE' ||
+            hold.expiresAt.getTime() <= Date.now() + env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS * 1000 ||
+            !sdk?.paymentSessionId)
+            throw new errors_1.NotFoundError('Checkout is unavailable');
+        const payload = JSON.stringify(sdk).replace(/</g, '\\u003c');
+        return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AiBus checkout</title>
+<script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script></head>
+<body><button id="pay">Continue to Cashfree</button><p role="status"></p>
+<script nonce="${nonce}">
+const session = ${payload};
+const button = document.getElementById('pay');
+button.onclick = async () => {
+  button.disabled = true;
+  try {
+    const result = await Cashfree({mode: session.environment}).checkout({paymentSessionId:session.paymentSessionId,redirectTarget:'_self'});
+    if (result?.error) throw new Error();
+  } catch {
+    document.querySelector('p').textContent = 'Unable to open checkout. Please try again.';
+    button.disabled = false;
+  }
+};
+button.click();
+</script></body></html>`;
     }
 }
 exports.PaymentsService = PaymentsService;

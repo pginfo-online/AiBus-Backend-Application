@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { ListCommissionRulesQuery, CreateCommissionRuleBody, UpdateCommissionRuleBody } from './commission-management.validation';
+import { ListCommissionRulesQuery, ListCommissionSnapshotsQuery, CreateCommissionRuleBody, UpdateCommissionRuleBody } from './commission-management.validation';
 export declare class CommissionManagementService {
     private static instance;
     private constructor();
@@ -22,7 +22,7 @@ export declare class CommissionManagementService {
             operatorName: string | null;
             isActive: boolean;
             createdBy: string;
-            ruleType: import(".prisma/client").$Enums.CommissionRuleType;
+            ruleType: import("@prisma/client").$Enums.CommissionRuleType;
             percentage: Prisma.Decimal | null;
             flatAmount: Prisma.Decimal | null;
             minFare: Prisma.Decimal | null;
@@ -31,12 +31,46 @@ export declare class CommissionManagementService {
             effectiveFrom: Date;
             effectiveUntil: Date | null;
         })[];
-        pagination: {
-            page: number;
-            limit: number;
-            total: number;
-            totalPages: number;
+        pagination: import("../admin.utils").PaginationMeta;
+    }>;
+    listSnapshots(query: ListCommissionSnapshotsQuery): Promise<{
+        snapshots: ({
+            booking: {
+                status: import("@prisma/client").$Enums.BookingStatus;
+                id: string;
+                bookingNumber: string;
+                fromCityName: string;
+                toCityName: string;
+                journeyDate: string;
+                operatorName: string;
+            };
+            agent: {
+                email: string;
+                id: string;
+                businessName: string;
+            };
+        } & {
+            id: string;
+            createdAt: Date;
+            agentId: string;
+            bookingId: string;
+            ruleId: string | null;
+            ruleSnapshot: Prisma.JsonValue;
+            grossFare: Prisma.Decimal;
+            baseFareForCommission: Prisma.Decimal;
+            commissionRate: Prisma.Decimal;
+            commissionAmt: Prisma.Decimal;
+            netFare: Prisma.Decimal;
+            reversedAt: Date | null;
+            reversalAmt: Prisma.Decimal | null;
+        })[];
+        summary: {
+            totalGrossFare: number;
+            totalCommissionAmt: number;
+            totalReversalAmt: number;
+            totalNetFare: number;
         };
+        pagination: import("../admin.utils").PaginationMeta;
     }>;
     createRule(adminId: string, body: CreateCommissionRuleBody): Promise<{
         name: string;
@@ -49,7 +83,7 @@ export declare class CommissionManagementService {
         operatorName: string | null;
         isActive: boolean;
         createdBy: string;
-        ruleType: import(".prisma/client").$Enums.CommissionRuleType;
+        ruleType: import("@prisma/client").$Enums.CommissionRuleType;
         percentage: Prisma.Decimal | null;
         flatAmount: Prisma.Decimal | null;
         minFare: Prisma.Decimal | null;
@@ -69,7 +103,7 @@ export declare class CommissionManagementService {
         operatorName: string | null;
         isActive: boolean;
         createdBy: string;
-        ruleType: import(".prisma/client").$Enums.CommissionRuleType;
+        ruleType: import("@prisma/client").$Enums.CommissionRuleType;
         percentage: Prisma.Decimal | null;
         flatAmount: Prisma.Decimal | null;
         minFare: Prisma.Decimal | null;
@@ -89,7 +123,7 @@ export declare class CommissionManagementService {
         operatorName: string | null;
         isActive: boolean;
         createdBy: string;
-        ruleType: import(".prisma/client").$Enums.CommissionRuleType;
+        ruleType: import("@prisma/client").$Enums.CommissionRuleType;
         percentage: Prisma.Decimal | null;
         flatAmount: Prisma.Decimal | null;
         minFare: Prisma.Decimal | null;
@@ -109,7 +143,7 @@ export declare class CommissionManagementService {
         operatorName: string | null;
         isActive: boolean;
         createdBy: string;
-        ruleType: import(".prisma/client").$Enums.CommissionRuleType;
+        ruleType: import("@prisma/client").$Enums.CommissionRuleType;
         percentage: Prisma.Decimal | null;
         flatAmount: Prisma.Decimal | null;
         minFare: Prisma.Decimal | null;

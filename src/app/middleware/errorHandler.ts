@@ -82,7 +82,7 @@ export function errorHandler(
 
   // Handle malformed JSON body
   if (err instanceof SyntaxError && 'body' in err) {
-    logger.warn({ requestId, err: err.message }, 'Malformed JSON body in request');
+    logger.warn({ requestId }, 'Malformed JSON body in request');
     res.status(400).json({
       success: false,
       error: {
@@ -154,10 +154,10 @@ export function errorHandler(
   logger.error(
     {
       requestId,
-      err,
-      stack: err.stack,
+      errorType: err.name,
+      ...(!isProduction && {err, stack: err.stack}),
     },
-    `Unhandled error: ${err.message}`
+    'Unhandled request error'
   );
 
   res.status(500).json({

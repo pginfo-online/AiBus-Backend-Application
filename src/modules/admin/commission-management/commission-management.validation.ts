@@ -3,15 +3,42 @@ import { z } from 'zod';
 export const listCommissionRulesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().optional(),
+  ruleType: z
+    .enum([
+      'FLAT_PERCENTAGE',
+      'FLAT_AMOUNT',
+      'TIERED_BOOKING',
+      'OPERATOR_SPECIFIC',
+      'ROUTE_SPECIFIC',
+    ])
+    .optional(),
   agentId: z.string().uuid().optional(),
-  operatorName: z.string().optional(),
+  operatorName: z.string().trim().optional(),
   isActive: z
     .enum(['true', 'false'])
     .transform((val) => val === 'true')
     .optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
 });
 
 export type ListCommissionRulesQuery = z.infer<typeof listCommissionRulesQuerySchema>;
+
+export const listCommissionSnapshotsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  agentId: z.string().uuid().optional(),
+  search: z.string().trim().optional(),
+  reversedOnly: z
+    .enum(['true', 'false'])
+    .transform((val) => val === 'true')
+    .optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+});
+
+export type ListCommissionSnapshotsQuery = z.infer<typeof listCommissionSnapshotsQuerySchema>;
 
 export const ruleIdParamsSchema = z.object({
   ruleId: z.string().uuid(),

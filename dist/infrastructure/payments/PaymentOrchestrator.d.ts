@@ -1,4 +1,4 @@
-import { IPaymentGateway, GatewayName, PaymentIntentParams, PaymentIntentResult, VerifyPaymentParams, PaymentVerificationResult, ProcessRefundParams, RefundResult } from './IPaymentGateway';
+import { IPaymentGateway, GatewayName, PaymentIntentParams, PaymentIntentResult, VerifyPaymentParams, PaymentVerificationResult, ProcessRefundParams, RefundResult } from "./IPaymentGateway";
 interface GatewayHealthState {
     failureCount: number;
     successCount: number;
@@ -7,52 +7,46 @@ interface GatewayHealthState {
     isCircuitOpen: boolean;
     circuitOpenedAt?: Date;
 }
+/**
+ * Single-gateway Cashfree Payment Manager with circuit breaker resilience.
+ * Kept exported as PaymentOrchestrator for backward compatibility across services and tests.
+ */
 export declare class PaymentOrchestrator {
     private static instance;
     private adapters;
     private healthStates;
-    private configCache;
-    private lastCacheFetchAt;
-    private readonly CACHE_TTL_MS;
     private constructor();
     static getInstance(): PaymentOrchestrator;
     registerAdapter(adapter: IPaymentGateway): void;
     getAdapter(gateway: GatewayName): IPaymentGateway;
     /**
-     * Initialize and seed payment gateway configurations in DB if not present
+     * Startup check confirming Cashfree adapter readiness.
      */
     initialize(): Promise<void>;
     /**
-     * Refreshes gateway configuration cache from DB
-     */
-    refreshConfigCache(): Promise<void>;
-    private getGatewayConfigs;
-    /**
-     * Resolve the enabled Razorpay adapter
+     * Resolve the Cashfree adapter directly.
      */
     resolveGateway(requestedGateway?: string): Promise<IPaymentGateway>;
     /**
-     * Create a Razorpay payment intent and track provider availability
+     * Create a Cashfree payment intent and track provider availability.
      */
     createPaymentIntent(params: PaymentIntentParams, requestedGateway?: string): Promise<PaymentIntentResult>;
     /**
-     * Unified Payment Verification
+     * Cashfree payment verification.
      */
     verifyPayment(gatewayHint: GatewayName, params: VerifyPaymentParams): Promise<PaymentVerificationResult>;
     /**
-     * Unified Refund Processing
+     * Cashfree refund processing.
      */
     processRefund(gatewayHint: GatewayName, params: ProcessRefundParams): Promise<RefundResult>;
     /**
-     * Circuit Breaker & Health Monitoring
+     * Circuit Breaker & Health Monitoring.
      */
     isGatewayHealthy(gateway: GatewayName): boolean;
     recordSuccess(gateway: GatewayName): void;
     recordFailure(gateway: GatewayName): void;
     getHealthMetrics(): Record<string, GatewayHealthState>;
-    listGateways(): Promise<any[]>;
-    updateGatewayConfig(gateway: GatewayName, updates: any): Promise<any>;
-    toggleGateway(gateway: GatewayName, isEnabled: boolean): Promise<any>;
+    getCashfreeMode(): "LIVE" | "TEST";
 }
 export {};
 //# sourceMappingURL=PaymentOrchestrator.d.ts.map

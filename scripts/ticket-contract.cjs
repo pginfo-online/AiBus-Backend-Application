@@ -40,12 +40,12 @@ async function login(phone) {
 }
 async function run() {
   assert.equal(process.env.AIBUS_UAT, "local");
-  await login("9999999101");
+  await login(process.env.UAT_TICKET_PHONE || "9999999101");
   const { items } = await call(
     "bookings/my-bookings?limit=20&filter=CANCELLED",
   );
   const trip = items.find(
-    (t) => t.providerTicketNo && t.journeyDate === "2026-12-18",
+    (t) => t.providerTicketNo && t.journeyDate === (process.env.UAT_TICKET_DATE || "2026-12-18"),
   );
   assert(trip);
   const path = "tickets/booking/" + trip.id;

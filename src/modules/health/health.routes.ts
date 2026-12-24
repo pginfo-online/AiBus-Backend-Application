@@ -1,3 +1,4 @@
+import { isProduction } from '../../config/env';
 import { Router, Request, Response } from 'express';
 import { checkDatabaseHealth } from '../../infrastructure/database';
 import { checkRedisHealth } from '../../infrastructure/redis';
@@ -26,7 +27,7 @@ healthRouter.get('/live', (_req: Request, res: Response) => {
  * GET /health/ready
  * Readiness probe — can this instance safely receive traffic?
  * Checks critical dependency (database) and secondary dependency (Redis).
- * Returns 200 if critical database is operational (degraded if Redis is offline).
+ * Production also requires Redis for OTPs and seat locks.
  */
 healthRouter.get('/ready', async (_req: Request, res: Response) => {
   try {
@@ -36,7 +37,7 @@ healthRouter.get('/ready', async (_req: Request, res: Response) => {
     ]);
 
     // Database is critical for business traffic
-    const isReady = dbHealthy;
+    const isReady = dbHealthy && (!isProduction || redisHealthy);
 
     const status = {
       status: isReady ? (redisHealthy ? 'ready' : 'degraded') : 'not_ready',
@@ -74,7 +75,7 @@ healthRouter.get('/', async (_req: Request, res: Response) => {
     ]);
 
     const memUsage = process.memoryUsage();
-    const isOperational = dbHealthy;
+    const isOperational = dbHealthy && (!isProduction || redisHealthy);
 
     const status = {
       status: dbHealthy && redisHealthy ? 'healthy' : isOperational ? 'degraded' : 'unhealthy',
@@ -93,7 +94,7 @@ healthRouter.get('/', async (_req: Request, res: Response) => {
         },
         redis: {
           status: redisHealthy ? 'ok' : 'unavailable',
-          critical: false,
+          critical: isProduction,
         },
       },
     };

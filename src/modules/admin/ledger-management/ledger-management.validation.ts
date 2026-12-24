@@ -5,6 +5,7 @@ export const listLedgerQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   agentId: z.string().uuid().optional(),
   bookingId: z.string().uuid().optional(),
+  search: z.string().trim().optional(),
   type: z
     .enum([
       'AGENT_WALLET_DEBIT',
@@ -22,6 +23,8 @@ export const listLedgerQuerySchema = z.object({
     .optional(),
   fromDate: z.string().optional(),
   toDate: z.string().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
 });
 
 export type ListLedgerQuery = z.infer<typeof listLedgerQuerySchema>;

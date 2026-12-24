@@ -17,7 +17,6 @@ export declare const AdminPermission: {
     readonly PAYMENTS_LIST: "payments:list";
     readonly PAYMENTS_VIEW: "payments:view";
     readonly PAYMENTS_RECONCILE: "payments:reconcile";
-    readonly PAYMENT_GATEWAYS_MANAGE: "payments:gateways_manage";
     readonly REFUNDS_LIST: "refunds:list";
     readonly REFUNDS_VIEW: "refunds:view";
     readonly REFUNDS_PROCESS: "refunds:process";

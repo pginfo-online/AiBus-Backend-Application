@@ -8,6 +8,7 @@ declare const envSchema: z.ZodObject<{
     }>>;
     PORT: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     HOST: z.ZodDefault<z.ZodString>;
+    TRUST_PROXY_HOPS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     API_VERSION: z.ZodDefault<z.ZodString>;
     APP_NAME: z.ZodDefault<z.ZodString>;
     LOG_LEVEL: z.ZodDefault<z.ZodEnum<{
@@ -38,9 +39,18 @@ declare const envSchema: z.ZodObject<{
     GDS_CLIENT_SECRET: z.ZodString;
     GDS_REQUEST_TIMEOUT_MS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     GDS_CONNECT_TIMEOUT_MS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
-    RAZORPAY_KEY_ID: z.ZodOptional<z.ZodString>;
-    RAZORPAY_KEY_SECRET: z.ZodOptional<z.ZodString>;
-    RAZORPAY_WEBHOOK_SECRET: z.ZodOptional<z.ZodString>;
+    CASHFREE_URL: z.ZodDefault<z.ZodEnum<{
+        "https://sandbox.cashfree.com": "https://sandbox.cashfree.com";
+        "https://api.cashfree.com": "https://api.cashfree.com";
+    }>>;
+    CASHFREE_API_VERSION: z.ZodDefault<z.ZodEnum<{
+        "2025-01-01": "2025-01-01";
+        "2026-01-01": "2026-01-01";
+    }>>;
+    CASHFREE_CLIENT_ID: z.ZodOptional<z.ZodString>;
+    CASHFREE_CLIENT_SECRET: z.ZodOptional<z.ZodString>;
+    CASHFREE_NOTIFY_URL: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"">, z.ZodString]>>;
+    CASHFREE_RETURN_URL: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"">, z.ZodString]>>;
     PAYMENT_HOLD_CUTOFF_SECONDS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     CLOUDINARY_CLOUD_NAME: z.ZodOptional<z.ZodString>;
     CLOUDINARY_API_KEY: z.ZodOptional<z.ZodString>;
@@ -74,6 +84,7 @@ export declare const env: {
     NODE_ENV: "development" | "staging" | "production" | "test";
     PORT: number;
     HOST: string;
+    TRUST_PROXY_HOPS: number;
     API_VERSION: string;
     APP_NAME: string;
     LOG_LEVEL: "error" | "fatal" | "warn" | "info" | "debug" | "trace";
@@ -96,6 +107,8 @@ export declare const env: {
     GDS_CLIENT_SECRET: string;
     GDS_REQUEST_TIMEOUT_MS: number;
     GDS_CONNECT_TIMEOUT_MS: number;
+    CASHFREE_URL: "https://sandbox.cashfree.com" | "https://api.cashfree.com";
+    CASHFREE_API_VERSION: "2025-01-01" | "2026-01-01";
     PAYMENT_HOLD_CUTOFF_SECONDS: number;
     RESEND_FROM_EMAIL: string;
     SMS_GATEWAY_URL: string;
@@ -120,9 +133,10 @@ export declare const env: {
     SEAT_LOCK_TTL_SECONDS: number;
     SHUTDOWN_TIMEOUT_MS: number;
     REDIS_PASSWORD?: string | undefined;
-    RAZORPAY_KEY_ID?: string | undefined;
-    RAZORPAY_KEY_SECRET?: string | undefined;
-    RAZORPAY_WEBHOOK_SECRET?: string | undefined;
+    CASHFREE_CLIENT_ID?: string | undefined;
+    CASHFREE_CLIENT_SECRET?: string | undefined;
+    CASHFREE_NOTIFY_URL?: string | undefined;
+    CASHFREE_RETURN_URL?: string | undefined;
     CLOUDINARY_CLOUD_NAME?: string | undefined;
     CLOUDINARY_API_KEY?: string | undefined;
     CLOUDINARY_API_SECRET?: string | undefined;

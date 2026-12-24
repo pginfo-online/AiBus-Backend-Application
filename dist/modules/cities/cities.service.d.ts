@@ -9,6 +9,7 @@ export declare class CitiesService {
     static getInstance(): CitiesService;
     private loadCities;
     getCities(query?: string, limit?: number, popular?: boolean): Promise<CityResult[]>;
+    getCityPair(from: number, to: number): Promise<readonly [CityResult | undefined, CityResult | undefined]>;
     syncCities(): Promise<number>;
 }
 //# sourceMappingURL=cities.service.d.ts.map

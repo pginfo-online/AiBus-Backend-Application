@@ -387,9 +387,88 @@ export declare const swaggerDocument: {
                 };
             };
         };
+        '/api/v1/payments/webhook/cashfree': {
+            post: {
+                summary: string;
+                parameters: {
+                    name: string;
+                    in: string;
+                    required: boolean;
+                    schema: {
+                        type: string;
+                    };
+                }[];
+                description: string;
+                responses: {
+                    '200': {
+                        description: string;
+                    };
+                    '403': {
+                        description: string;
+                    };
+                };
+            };
+        };
+        '/api/v1/payments/resume': {
+            post: {
+                summary: string;
+                requestBody: {
+                    required: boolean;
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: string;
+                                required: string[];
+                                properties: {
+                                    bookingId: {
+                                        type: string;
+                                        format: string;
+                                    };
+                                    merchantTxnId: {
+                                        type: string;
+                                    };
+                                    gatewayOrderId: {
+                                        type: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                responses: {
+                    '200': {
+                        description: string;
+                    };
+                    '409': {
+                        description: string;
+                    };
+                };
+            };
+        };
         '/api/v1/payments/intent': {
             post: {
                 summary: string;
+                requestBody: {
+                    required: boolean;
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: string;
+                                required: string[];
+                                properties: {
+                                    bookingId: {
+                                        type: string;
+                                        format: string;
+                                    };
+                                    gateway: {
+                                        type: string;
+                                        enum: string[];
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
                 description: string;
                 responses: {
                     '201': {
@@ -401,6 +480,33 @@ export declare const swaggerDocument: {
         '/api/v1/payments/verify': {
             post: {
                 summary: string;
+                requestBody: {
+                    required: boolean;
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: string;
+                                required: string[];
+                                properties: {
+                                    bookingId: {
+                                        type: string;
+                                        format: string;
+                                    };
+                                    merchantTxnId: {
+                                        type: string;
+                                    };
+                                    gatewayOrderId: {
+                                        type: string;
+                                        description: string;
+                                    };
+                                    gatewayPaymentId: {
+                                        type: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
                 description: string;
                 responses: {
                     '200': {
@@ -439,7 +545,7 @@ export declare const swaggerDocument: {
             get: {
                 summary: string;
                 description: string;
-                parameters: ({
+                parameters: {
                     name: string;
                     in: string;
                     required: boolean;
@@ -447,17 +553,7 @@ export declare const swaggerDocument: {
                         type: string;
                         format: string;
                     };
-                    description?: undefined;
-                } | {
-                    name: string;
-                    in: string;
-                    description: string;
-                    schema: {
-                        type: string;
-                        format?: undefined;
-                    };
-                    required?: undefined;
-                })[];
+                }[];
                 responses: {
                     '200': {
                         description: string;
@@ -475,14 +571,6 @@ export declare const swaggerDocument: {
                             schema: {
                                 type: string;
                                 properties: {
-                                    seatNos: {
-                                        type: string;
-                                        items: {
-                                            type: string;
-                                        };
-                                        minItems: number;
-                                        maxItems: number;
-                                    };
                                     reason: {
                                         type: string;
                                         maxLength: number;

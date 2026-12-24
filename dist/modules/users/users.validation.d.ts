@@ -71,8 +71,7 @@ export declare const walletTopupIntentSchema: z.ZodObject<{
 export declare const walletTopupVerifySchema: z.ZodObject<{
     merchantTxnId: z.ZodString;
     gatewayOrderId: z.ZodString;
-    gatewayPaymentId: z.ZodString;
-    gatewaySignature: z.ZodString;
+    gatewayPaymentId: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export type PassengerInput = z.infer<typeof passengerSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;

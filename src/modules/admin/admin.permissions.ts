@@ -30,7 +30,6 @@ export const AdminPermission = {
   PAYMENTS_LIST: 'payments:list',
   PAYMENTS_VIEW: 'payments:view',
   PAYMENTS_RECONCILE: 'payments:reconcile',
-  PAYMENT_GATEWAYS_MANAGE: 'payments:gateways_manage',
 
   // Refunds
   REFUNDS_LIST: 'refunds:list',
@@ -198,7 +197,6 @@ const ROLE_PERMISSIONS: Record<string, Set<AdminPermissionType>> = {
     AdminPermission.LEDGER_VIEW,
     AdminPermission.LEDGER_RECONCILE,
     AdminPermission.LEDGER_ADJUST,
-    AdminPermission.PAYMENT_GATEWAYS_MANAGE,
   ]),
   [UserRole.SUPER_ADMIN]: new Set<AdminPermissionType>(
     Object.values(AdminPermission)

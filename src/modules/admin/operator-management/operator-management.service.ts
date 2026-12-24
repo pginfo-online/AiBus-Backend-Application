@@ -7,7 +7,7 @@ import { OperatorStatus } from '@prisma/client';
 import { getPrismaClient } from '../../../infrastructure/database';
 import { logger } from '../../../infrastructure/logger';
 import { NotFoundError, ConflictError } from '../../../shared/errors';
-import { buildPagination, PaginatedResult } from '../admin.utils';
+import { buildDateFilter, buildPagination, buildPaginationMeta, PaginatedResult } from '../admin.utils';
 import {
   ListOperatorsQuery,
   CreateOperatorInput,
@@ -30,7 +30,8 @@ export class OperatorManagementService {
    */
   public async listOperators(query: ListOperatorsQuery): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {};
 
@@ -39,6 +40,7 @@ export class OperatorManagementService {
         { name: { contains: query.search, mode: 'insensitive' } },
         { code: { contains: query.search, mode: 'insensitive' } },
         { contactEmail: { contains: query.search, mode: 'insensitive' } },
+        { gstNumber: { contains: query.search, mode: 'insensitive' } },
       ];
     }
 
@@ -52,6 +54,11 @@ export class OperatorManagementService {
 
     if (query.state) {
       where.state = { contains: query.state, mode: 'insensitive' };
+    }
+
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) {
+      Object.assign(where, dateFilter);
     }
 
     const orderBy: any = {};
@@ -71,18 +78,9 @@ export class OperatorManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
-
     return {
       items: operators,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 
@@ -270,7 +268,7 @@ export class OperatorManagementService {
    */
   public async getOperatorBookings(
     operatorId: string,
-    query: { page?: number; limit?: number }
+    query: { page?: number; limit?: number; startDate?: string; endDate?: string }
   ): Promise<PaginatedResult<any>> {
     const prisma = getPrismaClient();
 
@@ -279,11 +277,14 @@ export class OperatorManagementService {
       throw new NotFoundError(`Operator with ID '${operatorId}' not found`);
     }
 
-    const { skip, take, page, limit } = buildPagination(query);
+    const pagination = buildPagination(query);
+    const { skip, take } = pagination;
 
     const where: any = {
       operatorName: { contains: operator.name, mode: 'insensitive' },
     };
+    const dateFilter = buildDateFilter(query.startDate, query.endDate, 'createdAt');
+    if (dateFilter) Object.assign(where, dateFilter);
 
     const [total, bookings] = await Promise.all([
       prisma.booking.count({ where }),
@@ -300,6 +301,8 @@ export class OperatorManagementService {
           toCityName: true,
           journeyDate: true,
           totalFare: true,
+          contactName: true,
+          contactPhone: true,
           createdAt: true,
           user: {
             select: { firstName: true, lastName: true, email: true, phone: true },
@@ -308,18 +311,9 @@ export class OperatorManagementService {
       }),
     ]);
 
-    const totalPages = Math.ceil(total / limit);
-
     return {
       items: bookings,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPrevPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, pagination),
     };
   }
 }

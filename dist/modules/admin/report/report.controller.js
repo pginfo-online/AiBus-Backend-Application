@@ -84,6 +84,21 @@ class ReportController {
             next(error);
         }
     };
+    getCommissionReport = async (req, res, next) => {
+        try {
+            const query = req.query;
+            const data = await this.service.getCommissionReport(query);
+            if (query.format === 'csv') {
+                const headers = ['id', 'bookingNumber', 'agentName', 'operatorName', 'bookingStatus', 'grossFare', 'commissionRate', 'commissionAmt', 'netFare', 'reversedAmt', 'createdAt'];
+                (0, admin_utils_1.sendCsvResponse)(res, `commission-report-${Date.now()}.csv`, headers, data);
+                return;
+            }
+            utils_1.ApiResponse.success(res, data, 'Commission report generated successfully');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
 }
 exports.ReportController = ReportController;
 //# sourceMappingURL=report.controller.js.map

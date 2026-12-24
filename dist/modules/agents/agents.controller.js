@@ -216,10 +216,10 @@ class AgentsController {
     };
     confirmTopup = async (req, res, next) => {
         try {
-            const merchantTxnId = req.params.merchantTxnId || req.body.merchantTxnId;
-            const gatewayPaymentId = req.body.gatewayPaymentId || req.body.transactionId;
-            if (typeof merchantTxnId !== 'string' || typeof gatewayPaymentId !== 'string') {
-                res.status(400).json({ success: false, message: 'Transaction and payment IDs are required' });
+            const merchantTxnId = req.params.merchantTxnId || req.body?.merchantTxnId;
+            const gatewayPaymentId = req.body?.gatewayPaymentId || req.body?.transactionId;
+            if (typeof merchantTxnId !== 'string' || (gatewayPaymentId !== undefined && typeof gatewayPaymentId !== 'string')) {
+                res.status(400).json({ success: false, message: 'Invalid transaction or payment ID' });
                 return;
             }
             const result = await this.agentsService.confirmTopup(merchantTxnId, gatewayPaymentId, req.agentId);
@@ -295,22 +295,34 @@ class AgentsController {
             const agentId = req.agentId;
             const filters = {
                 page: 1,
-                limit: 1000,
+                limit: 100,
+                status: req.query.status,
                 fromDate: req.query.fromDate,
                 toDate: req.query.toDate,
             };
-            const { bookings } = await this.agentsService.getBookingHistory(agentId, filters);
+            let batch = await this.agentsService.getBookingHistory(agentId, filters);
             // Stream CSV
             res.setHeader('Content-Type', 'text/csv');
             res.setHeader('Content-Disposition', `attachment; filename="aibus-agent-report-${Date.now()}.csv"`);
             const header = 'BookingNumber,PNR,Status,GrossFare,CommissionRate,CommissionAmount,NetFare,BookedAt\n';
             res.write(header);
-            for (const b of bookings) {
-                const rate = b.commissionSnapshot?.commissionRate ? `${b.commissionSnapshot.commissionRate}%` : '0%';
-                const commAmt = b.commissionSnapshot?.commissionAmt ?? '0.00';
-                const net = b.commissionSnapshot?.netFare ?? b.totalFare;
-                const line = `"${b.bookingNumber}","${b.providerPnrNo || 'N/A'}","${b.status}",${b.totalFare},"${rate}",${commAmt},${net},"${b.createdAt.toISOString()}"\n`;
-                res.write(line);
+            const csv = (value) => {
+                const text = String(value ?? '');
+                const safe = /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
+                return '"' + safe.replaceAll('"', '""') + '"';
+            };
+            while (!res.destroyed) {
+                for (const b of batch.bookings) {
+                    const snapshot = b.commissionSnapshot;
+                    const line = [b.bookingNumber, b.providerPnrNo, b.status, b.totalFare,
+                        `${snapshot?.commissionRate ?? 0}%`, snapshot?.commissionAmt ?? 0,
+                        snapshot?.netFare ?? b.totalFare, b.createdAt.toISOString()].map(csv).join(',');
+                    res.write(line + '\r\n');
+                }
+                if (batch.page >= batch.pages || !batch.bookings.length)
+                    break;
+                filters.page++;
+                batch = await this.agentsService.getBookingHistory(agentId, filters);
             }
             res.end();
         }

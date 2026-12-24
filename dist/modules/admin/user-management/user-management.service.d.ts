@@ -11,11 +11,14 @@ export declare class UserManagementService {
         users: {
             phone: string | null;
             email: string;
-            status: import(".prisma/client").$Enums.UserStatus;
+            status: import("@prisma/client").$Enums.UserStatus;
             id: string;
             firstName: string;
             lastName: string;
-            role: import(".prisma/client").$Enums.UserRole;
+            role: import("@prisma/client").$Enums.UserRole;
+            emailVerified: boolean;
+            phoneVerified: boolean;
+            walletBalance: Prisma.Decimal;
             createdAt: Date;
             updatedAt: Date;
             _count: {
@@ -28,11 +31,17 @@ export declare class UserManagementService {
      * Get full user details including activity summary.
      */
     getUserDetails(userId: string): Promise<{
+        _count: {
+            notifications: number;
+            bookings: number;
+            payments: number;
+            walletTransactions: number;
+        };
         activity: {
             totalBookings: number;
             totalSpent: number | Prisma.Decimal;
             recentBookings: {
-                status: import(".prisma/client").$Enums.BookingStatus;
+                status: import("@prisma/client").$Enums.BookingStatus;
                 id: string;
                 createdAt: Date;
                 bookingNumber: string;
@@ -44,19 +53,19 @@ export declare class UserManagementService {
         };
         phone: string | null;
         email: string;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
+        emailVerified: boolean;
+        phoneVerified: boolean;
+        walletBalance: Prisma.Decimal;
         createdAt: Date;
         updatedAt: Date;
-        _count: {
-            bookings: number;
-            payments: number;
-            walletTransactions: number;
-            notifications: number;
-        };
+        dateOfBirth: Date | null;
+        gender: string | null;
+        state: string | null;
     }>;
     /**
      * Admin update user profile/role/status.
@@ -65,24 +74,30 @@ export declare class UserManagementService {
     updateUser(userId: string, data: UpdateUserBody, adminRole: string): Promise<{
         phone: string | null;
         email: string;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
+        emailVerified: boolean;
+        phoneVerified: boolean;
+        walletBalance: Prisma.Decimal;
         createdAt: Date;
         updatedAt: Date;
+        dateOfBirth: Date | null;
+        gender: string | null;
+        state: string | null;
     }>;
     /**
      * Suspend a user account with reason.
      */
     suspendUser(userId: string, data: SuspendUserBody, adminId: string): Promise<{
         email: string;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
         updatedAt: Date;
     }>;
     /**
@@ -90,11 +105,11 @@ export declare class UserManagementService {
      */
     activateUser(userId: string, adminId: string): Promise<{
         email: string;
-        status: import(".prisma/client").$Enums.UserStatus;
+        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
         firstName: string;
         lastName: string;
-        role: import(".prisma/client").$Enums.UserRole;
+        role: import("@prisma/client").$Enums.UserRole;
         updatedAt: Date;
     }>;
     /**
@@ -116,7 +131,7 @@ export declare class UserManagementService {
                 column: number;
             }[];
             ticket: {
-                status: import(".prisma/client").$Enums.TicketStatus;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
@@ -129,24 +144,22 @@ export declare class UserManagementService {
                 generatedAt: Date;
             } | null;
             payments: {
-                metadata: Prisma.JsonValue | null;
                 userId: string | null;
                 attempts: number;
-                status: import(".prisma/client").$Enums.PaymentStatus;
+                status: import("@prisma/client").$Enums.PaymentStatus;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
+                merchantTxnId: string;
+                amount: Prisma.Decimal;
+                gatewayPaymentId: string | null;
+                nextCheckAt: Date;
                 idempotencyKey: string | null;
                 bookingId: string;
-                nextCheckAt: Date;
-                amount: Prisma.Decimal;
                 currency: string;
                 gateway: string;
                 paymentMethod: string | null;
                 gatewayOrderId: string | null;
-                gatewayPaymentId: string | null;
-                gatewaySignature: string | null;
-                merchantTxnId: string;
                 webhookVerified: boolean;
             }[];
             passengers: {
@@ -165,7 +178,7 @@ export declare class UserManagementService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -216,24 +229,22 @@ export declare class UserManagementService {
      */
     getUserPayments(userId: string, page?: number, limit?: number): Promise<{
         payments: {
-            metadata: Prisma.JsonValue | null;
             userId: string | null;
             attempts: number;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: Prisma.Decimal;
+            gatewayPaymentId: string | null;
+            nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            nextCheckAt: Date;
-            amount: Prisma.Decimal;
             currency: string;
             gateway: string;
             paymentMethod: string | null;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
-            gatewaySignature: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
         }[];
         pagination: import("../admin.utils").PaginationMeta;
@@ -243,12 +254,12 @@ export declare class UserManagementService {
      */
     getUserWallet(userId: string, page?: number, limit?: number): Promise<{
         transactions: {
-            type: import(".prisma/client").$Enums.WalletTransactionType;
+            type: import("@prisma/client").$Enums.WalletTransactionType;
             userId: string;
             id: string;
             createdAt: Date;
-            idempotencyKey: string | null;
             amount: Prisma.Decimal;
+            idempotencyKey: string | null;
             balanceAfter: Prisma.Decimal;
             referenceType: string;
             referenceId: string | null;

@@ -1,4 +1,4 @@
-import type { ListBookingsQuery, UpdateBookingStatusBody, AdminCancelBookingBody } from './booking-management.validation';
+import type { ListBookingsQuery, BookingStatsQuery, UpdateBookingStatusBody, AdminCancelBookingBody } from './booking-management.validation';
 import { Prisma } from '@prisma/client';
 export declare class BookingManagementService {
     private static instance;
@@ -12,20 +12,36 @@ export declare class BookingManagementService {
             contactPhone: string;
             contactEmail: string;
             userId: string | null;
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
             createdAt: Date;
+            agentId: string | null;
+            userType: string;
             bookingNumber: string;
+            providerName: string;
             providerTicketNo: string | null;
             providerPnrNo: string | null;
             fromCityName: string;
             toCityName: string;
             journeyDate: string;
+            pickupLocation: string;
+            pickupTime: string;
+            dropoffLocation: string;
+            dropoffTime: string;
             operatorName: string;
             busType: string;
             totalFare: Prisma.Decimal;
+            baseFare: Prisma.Decimal;
+            serviceTax: Prisma.Decimal;
+            convenienceFee: Prisma.Decimal;
+            discountAmount: Prisma.Decimal;
+            walletAmount: Prisma.Decimal;
             contactName: string;
             confirmedAt: Date | null;
+            agent: {
+                id: string;
+                businessName: string;
+            } | null;
             _count: {
                 seats: number;
                 passengers: number;
@@ -40,11 +56,11 @@ export declare class BookingManagementService {
         user: {
             phone: string | null;
             email: string;
-            status: import(".prisma/client").$Enums.UserStatus;
+            status: import("@prisma/client").$Enums.UserStatus;
             id: string;
             firstName: string;
             lastName: string;
-            role: import(".prisma/client").$Enums.UserRole;
+            role: import("@prisma/client").$Enums.UserRole;
         } | null;
         seats: {
             id: string;
@@ -60,7 +76,7 @@ export declare class BookingManagementService {
             column: number;
         }[];
         ticket: {
-            status: import(".prisma/client").$Enums.TicketStatus;
+            status: import("@prisma/client").$Enums.TicketStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -72,30 +88,50 @@ export declare class BookingManagementService {
             bookingSnapshot: Prisma.JsonValue;
             generatedAt: Date;
         } | null;
+        agent: {
+            phone: string;
+            email: string;
+            status: import("@prisma/client").$Enums.AgentStatus;
+            id: string;
+            businessName: string;
+        } | null;
+        commissionSnapshot: {
+            id: string;
+            createdAt: Date;
+            agentId: string;
+            bookingId: string;
+            ruleId: string | null;
+            ruleSnapshot: Prisma.JsonValue;
+            grossFare: Prisma.Decimal;
+            baseFareForCommission: Prisma.Decimal;
+            commissionRate: Prisma.Decimal;
+            commissionAmt: Prisma.Decimal;
+            netFare: Prisma.Decimal;
+            reversedAt: Date | null;
+            reversalAmt: Prisma.Decimal | null;
+        } | null;
         payments: {
-            metadata: Prisma.JsonValue | null;
             userId: string | null;
             attempts: number;
-            status: import(".prisma/client").$Enums.PaymentStatus;
+            status: import("@prisma/client").$Enums.PaymentStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            merchantTxnId: string;
+            amount: Prisma.Decimal;
+            gatewayPaymentId: string | null;
+            nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            nextCheckAt: Date;
-            amount: Prisma.Decimal;
             currency: string;
             gateway: string;
             paymentMethod: string | null;
             gatewayOrderId: string | null;
-            gatewayPaymentId: string | null;
-            gatewaySignature: string | null;
-            merchantTxnId: string;
             webhookVerified: boolean;
         }[];
         cancellations: {
             userId: string | null;
-            status: import(".prisma/client").$Enums.CancellationStatus;
+            status: import("@prisma/client").$Enums.CancellationStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -117,21 +153,21 @@ export declare class BookingManagementService {
         }[];
         refunds: {
             userId: string | null;
-            status: import(".prisma/client").$Enums.RefundStatus;
+            status: import("@prisma/client").$Enums.RefundStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
+            amount: Prisma.Decimal;
+            completedAt: Date | null;
             idempotencyKey: string | null;
             bookingId: string;
-            amount: Prisma.Decimal;
             reason: string;
             paymentId: string | null;
             cancellationId: string | null;
-            destination: import(".prisma/client").$Enums.RefundDestination;
+            destination: import("@prisma/client").$Enums.RefundDestination;
             gatewayRefundId: string | null;
             providerRefundRef: string | null;
             retryCount: number;
-            completedAt: Date | null;
         }[];
         passengers: {
             name: string;
@@ -146,7 +182,7 @@ export declare class BookingManagementService {
         }[];
         holds: {
             userId: string | null;
-            status: import(".prisma/client").$Enums.HoldStatus;
+            status: import("@prisma/client").$Enums.HoldStatus;
             id: string;
             createdAt: Date;
             updatedAt: Date;
@@ -180,7 +216,7 @@ export declare class BookingManagementService {
         contactEmail: string;
         version: number;
         userId: string | null;
-        status: import(".prisma/client").$Enums.BookingStatus;
+        status: import("@prisma/client").$Enums.BookingStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -257,7 +293,7 @@ export declare class BookingManagementService {
         contactEmail: string;
         version: number;
         userId: string | null;
-        status: import(".prisma/client").$Enums.BookingStatus;
+        status: import("@prisma/client").$Enums.BookingStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -334,7 +370,7 @@ export declare class BookingManagementService {
         contactEmail: string;
         version: number;
         userId: string | null;
-        status: import(".prisma/client").$Enums.BookingStatus;
+        status: import("@prisma/client").$Enums.BookingStatus;
         id: string;
         createdAt: Date;
         updatedAt: Date;
@@ -384,18 +420,27 @@ export declare class BookingManagementService {
     reconcileBooking(bookingId: string, adminId: string): Promise<{
         message: string;
         bookingId: string;
-        currentStatus: import(".prisma/client").$Enums.BookingStatus;
+        currentStatus: import("@prisma/client").$Enums.BookingStatus;
     }>;
     /**
-     * Get booking statistics.
+     * Get booking statistics (with optional date range & channel filter).
      */
-    getBookingStats(): Promise<{
+    getBookingStats(query?: BookingStatsQuery): Promise<{
         statusDistribution: {
-            status: import(".prisma/client").$Enums.BookingStatus;
+            status: import("@prisma/client").$Enums.BookingStatus;
             count: number;
         }[];
+        totalBookings: number;
+        confirmedBookings: number;
+        cancelledBookings: number;
+        pendingBookings: number;
+        failedBookings: number;
+        b2bBookings: number;
+        b2cBookings: number;
         todayBookings: number;
-        totalConfirmedRevenue: number | Prisma.Decimal;
+        totalConfirmedRevenue: number;
+        totalRevenue: number;
+        averageFare: number;
     }>;
 }
 //# sourceMappingURL=booking-management.service.d.ts.map

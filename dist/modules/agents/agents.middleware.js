@@ -16,9 +16,14 @@ async function requireAgentContext(req, _res, next) {
             throw new errors_1.AuthenticationError('Authentication required');
         }
         const prisma = (0, database_1.getPrismaClient)();
+        if (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN') {
+            const admin = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, status: true } });
+            if (admin?.status !== 'ACTIVE' || admin.role !== req.user.role)
+                throw new errors_1.AuthorizationError('Admin access has changed');
+        }
         // Check staff membership for user
         const staff = await prisma.agentStaff.findFirst({
-            where: { userId: req.user.sub, isActive: true },
+            where: { userId: req.user.sub, isActive: true, user: { status: "ACTIVE" } },
             include: {
                 agent: {
                     include: { wallet: true },

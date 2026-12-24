@@ -8,7 +8,7 @@ exports.searchBusesSchema = zod_1.z.object({
     toCityId: zod_1.z.coerce.number().int().positive('toCityId is required'),
     journeyDate: zod_1.z
         .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format')
+        .date('journeyDate must be a valid YYYY-MM-DD date')
         .refine((dateStr) => {
         return dateStr >= (0, dateTime_1.getTodayIst)();
     }, 'journeyDate cannot be in the past'),
@@ -30,7 +30,7 @@ exports.searchSingleBusSchema = zod_1.z.object({
     toCityId: zod_1.z.coerce.number().int().positive('toCityId is required'),
     journeyDate: zod_1.z
         .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/, 'journeyDate must be in YYYY-MM-DD format'),
+        .date('journeyDate must be a valid YYYY-MM-DD date').refine(value => value >= (0, dateTime_1.getTodayIst)(), 'journeyDate cannot be in the past'),
     busId: zod_1.z.coerce.number().int().positive('busId is required'),
 });
 //# sourceMappingURL=search.validation.js.map

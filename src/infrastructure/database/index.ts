@@ -79,11 +79,11 @@ function createPrismaClient(): PrismaClient {
   }
 
   client.$on('error', (e) => {
-    prismaLogger.error({ target: e.target, message: e.message }, 'Prisma error');
+    prismaLogger.error({ target: e.target, ...(env.NODE_ENV !== "production" && {message: e.message}) }, 'Prisma error');
   });
 
   client.$on('warn', (e) => {
-    prismaLogger.warn({ target: e.target, message: e.message }, 'Prisma warning');
+    prismaLogger.warn({ target: e.target, ...(env.NODE_ENV !== "production" && {message: e.message}) }, 'Prisma warning');
   });
 
   return client;

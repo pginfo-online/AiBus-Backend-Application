@@ -27,18 +27,22 @@ import { ProviderManagementController } from './provider-management/provider-man
 import { AgentManagementController } from './agent-management/agent-management.controller';
 import { CommissionManagementController } from './commission-management/commission-management.controller';
 import { LedgerManagementController } from './ledger-management/ledger-management.controller';
-import { PaymentGatewayAdminController } from './payment-gateways/payment-gateways.controller';
 
 // B2B Validation Schemas
 import {
   listAgentsQuerySchema,
   agentIdParamsSchema,
+  kycDocParamsSchema,
   kycReviewBodySchema,
   suspendAgentBodySchema,
   updateCreditLimitBodySchema,
+  onboardAgentBodySchema,
+  listAgentTopupsQuerySchema,
+  listAgentBookingsQuerySchema,
 } from './agent-management/agent-management.validation';
 import {
   listCommissionRulesQuerySchema,
+  listCommissionSnapshotsQuerySchema,
   ruleIdParamsSchema,
   createCommissionRuleBodySchema,
   updateCommissionRuleBodySchema,
@@ -63,18 +67,24 @@ import {
 } from './user-management/user-management.validation';
 import {
   listBookingsQuerySchema,
+  bookingStatsQuerySchema,
   bookingIdParamsSchema,
   updateBookingStatusBodySchema,
   adminCancelBookingBodySchema,
 } from './booking-management/booking-management.validation';
 import {
   listPaymentsQuerySchema,
+  paymentStatsQuerySchema,
   paymentIdParamsSchema,
 } from './payment-management/payment-management.validation';
 import {
   listRefundsQuerySchema,
+  refundStatsQuerySchema,
+  refundLookupQuerySchema,
   refundIdParamsSchema,
   processRefundBodySchema,
+  manualRefundBodySchema,
+  reverseRefundBodySchema,
 } from './refund-management/refund-management.validation';
 import {
   listCitiesQuerySchema,
@@ -253,6 +263,7 @@ bookingsRouter.get(
 bookingsRouter.get(
   '/stats',
   authorizePermission(AdminPermission.BOOKINGS_VIEW),
+  validate({ query: bookingStatsQuerySchema }),
   bookings.getBookingStats
 );
 bookingsRouter.get(
@@ -297,6 +308,7 @@ paymentsRouter.get(
 paymentsRouter.get(
   '/stats',
   authorizePermission(AdminPermission.PAYMENTS_VIEW),
+  validate({ query: paymentStatsQuerySchema }),
   payments.getPaymentStats
 );
 paymentsRouter.get(
@@ -315,40 +327,6 @@ paymentsRouter.post(
 adminRouter.use('/payments', paymentsRouter);
 
 // ---------------------------------------------------------------------------
-// 4b. Payment Gateway Management & Dynamic Multi-PG Orchestration
-// ---------------------------------------------------------------------------
-const paymentGateways = new PaymentGatewayAdminController();
-const paymentGatewaysRouter = Router();
-
-paymentGatewaysRouter.get(
-  '/',
-  authorizePermission(AdminPermission.PAYMENT_GATEWAYS_MANAGE),
-  paymentGateways.listGateways
-);
-
-paymentGatewaysRouter.get(
-  '/metrics',
-  authorizePermission(AdminPermission.PAYMENT_GATEWAYS_MANAGE),
-  paymentGateways.getGatewayMetrics
-);
-
-paymentGatewaysRouter.patch(
-  '/:gateway',
-  authorizePermission(AdminPermission.PAYMENT_GATEWAYS_MANAGE),
-  adminAudit('payment-gateways'),
-  paymentGateways.updateGateway
-);
-
-paymentGatewaysRouter.post(
-  '/:gateway/toggle',
-  authorizePermission(AdminPermission.PAYMENT_GATEWAYS_MANAGE),
-  adminAudit('payment-gateways'),
-  paymentGateways.toggleGateway
-);
-
-adminRouter.use('/payment-gateways', paymentGatewaysRouter);
-
-// ---------------------------------------------------------------------------
 // 5. Refund Management
 // ---------------------------------------------------------------------------
 const refundsRouter = Router();
@@ -361,7 +339,21 @@ refundsRouter.get(
 refundsRouter.get(
   '/stats',
   authorizePermission(AdminPermission.REFUNDS_VIEW),
+  validate({ query: refundStatsQuerySchema }),
   refunds.getRefundStats
+);
+refundsRouter.get(
+  '/lookup',
+  authorizePermission(AdminPermission.REFUNDS_PROCESS),
+  validate({ query: refundLookupQuerySchema }),
+  refunds.lookupBookingForRefund
+);
+refundsRouter.post(
+  '/manual',
+  authorizePermission(AdminPermission.REFUNDS_PROCESS),
+  adminAudit('refund-management'),
+  validate({ body: manualRefundBodySchema }),
+  refunds.createManualRefund
 );
 refundsRouter.get(
   '/:id',
@@ -375,6 +367,13 @@ refundsRouter.post(
   adminAudit('refund-management'),
   validate({ params: refundIdParamsSchema, body: processRefundBodySchema }),
   refunds.processRefund
+);
+refundsRouter.post(
+  '/:id/reverse',
+  authorizePermission(AdminPermission.REFUNDS_PROCESS),
+  adminAudit('refund-management'),
+  validate({ params: refundIdParamsSchema, body: reverseRefundBodySchema }),
+  refunds.reverseRefund
 );
 refundsRouter.post(
   '/:id/retry',
@@ -724,6 +723,12 @@ reportsRouter.get(
   validate({ query: reportQuerySchema }),
   reports.getPaymentReport
 );
+reportsRouter.get(
+  '/commissions',
+  authorizePermission(AdminPermission.REPORTS_VIEW),
+  validate({ query: reportQuerySchema }),
+  reports.getCommissionReport
+);
 adminRouter.use('/reports', reportsRouter);
 
 // ---------------------------------------------------------------------------
@@ -734,18 +739,6 @@ providersRouter.get(
   '/',
   authorizePermission(AdminPermission.PROVIDERS_VIEW),
   providers.getProviders
-);
-providersRouter.get(
-  '/:name/health',
-  authorizePermission(AdminPermission.PROVIDERS_VIEW),
-  validate({ params: providerNameParamsSchema }),
-  providers.getProviderHealth
-);
-providersRouter.get(
-  '/:name/balance',
-  authorizePermission(AdminPermission.PROVIDERS_VIEW),
-  validate({ params: providerNameParamsSchema }),
-  providers.getProviderBalance
 );
 providersRouter.get(
   '/transactions',
@@ -759,6 +752,18 @@ providersRouter.get(
   validate({ params: transactionIdParamsSchema }),
   providers.getTransactionById
 );
+providersRouter.get(
+  '/:name/health',
+  authorizePermission(AdminPermission.PROVIDERS_VIEW),
+  validate({ params: providerNameParamsSchema }),
+  providers.getProviderHealth
+);
+providersRouter.get(
+  '/:name/balance',
+  authorizePermission(AdminPermission.PROVIDERS_VIEW),
+  validate({ params: providerNameParamsSchema }),
+  providers.getProviderBalance
+);
 adminRouter.use('/providers', providersRouter);
 
 // ---------------------------------------------------------------------------
@@ -768,10 +773,28 @@ const agentsAdminRouter = Router();
 const agentAdmin = AgentManagementController.getInstance();
 
 agentsAdminRouter.get(
+  '/stats',
+  authorizePermission(AdminPermission.AGENTS_LIST),
+  agentAdmin.getAgentStats
+);
+agentsAdminRouter.get(
+  '/topups',
+  authorizePermission(AdminPermission.AGENTS_LIST),
+  validate({ query: listAgentTopupsQuerySchema }),
+  agentAdmin.listWalletTopups
+);
+agentsAdminRouter.get(
   '/',
   authorizePermission(AdminPermission.AGENTS_LIST),
   validate({ query: listAgentsQuerySchema }),
   agentAdmin.listAgents
+);
+agentsAdminRouter.post(
+  '/',
+  authorizePermission(AdminPermission.AGENTS_KYC_REVIEW),
+  adminAudit('agent-management'),
+  validate({ body: onboardAgentBodySchema }),
+  agentAdmin.onboardAgent
 );
 agentsAdminRouter.get(
   '/:agentId',
@@ -779,12 +802,25 @@ agentsAdminRouter.get(
   validate({ params: agentIdParamsSchema }),
   agentAdmin.getAgentDetails
 );
+agentsAdminRouter.get(
+  '/:agentId/bookings',
+  authorizePermission(AdminPermission.AGENTS_VIEW),
+  validate({ params: agentIdParamsSchema, query: listAgentBookingsQuerySchema }),
+  agentAdmin.getAgentBookings
+);
 agentsAdminRouter.post(
   '/:agentId/kyc-review',
   authorizePermission(AdminPermission.AGENTS_KYC_REVIEW),
   adminAudit('agent-management'),
   validate({ params: agentIdParamsSchema, body: kycReviewBodySchema }),
   agentAdmin.reviewKyc
+);
+agentsAdminRouter.post(
+  '/:agentId/kyc-documents/:docId/review',
+  authorizePermission(AdminPermission.AGENTS_KYC_REVIEW),
+  adminAudit('agent-management'),
+  validate({ params: kycDocParamsSchema, body: kycReviewBodySchema }),
+  agentAdmin.reviewKycDocument
 );
 agentsAdminRouter.post(
   '/:agentId/suspend',
@@ -820,6 +856,12 @@ commissionsRouter.get(
   authorizePermission(AdminPermission.COMMISSIONS_LIST),
   validate({ query: listCommissionRulesQuerySchema }),
   commissions.listRules
+);
+commissionsRouter.get(
+  '/snapshots',
+  authorizePermission(AdminPermission.COMMISSIONS_LIST),
+  validate({ query: listCommissionSnapshotsQuerySchema }),
+  commissions.listSnapshots
 );
 commissionsRouter.post(
   '/rules',
@@ -862,6 +904,12 @@ ledgerRouter.get(
   authorizePermission(AdminPermission.LEDGER_VIEW),
   validate({ query: listLedgerQuerySchema }),
   ledgerAdmin.listLedgerEntries
+);
+ledgerRouter.get(
+  '/entries/export',
+  authorizePermission(AdminPermission.LEDGER_VIEW),
+  validate({ query: listLedgerQuerySchema }),
+  ledgerAdmin.exportLedgerEntries
 );
 ledgerRouter.get(
   '/reconciliation',

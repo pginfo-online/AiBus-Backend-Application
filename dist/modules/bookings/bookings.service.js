@@ -65,13 +65,18 @@ class BookingsService {
     }
     async createBooking(input, userId, explicitAgentId) {
         const prisma = (0, database_1.getPrismaClient)();
-        // Normal retail customer booking flow (agent wallet logic omitted per requirement)
-        const agentId = null;
+        // Only the authenticated agency route supplies this context. Retail stays retail.
+        const agentId = explicitAgentId ?? null;
+        if (agentId && (!userId || input.useWallet || input.couponCode)) {
+            throw new errors_1.ValidationError('Agency bookings require a staff account and separate payment');
+        }
         if (!input.holdId)
             throw new errors_1.ValidationError('An active seat hold is required');
         if (input.useWallet && !userId)
             throw new errors_1.ValidationError('Customer wallet requires a retail account');
         const checkCheckoutPreferences = (existing) => {
+            if (existing.agentId !== agentId)
+                throw new errors_1.ConflictError('Hold already used in a different checkout');
             const snapshot = existing.dropoffSnapshot;
             const requestedWallet = snapshot?.checkoutMetadata?.useWallet ?? (Number(existing.walletAmount) > 0);
             if ((snapshot?.couponMetadata?.code || '').toUpperCase() !== (input.couponCode || '').toUpperCase()
@@ -186,7 +191,7 @@ class BookingsService {
             throw new errors_1.ConflictError('Payable fare changed. Review the fare and offer again.');
         }
         if (!agentId && effectivePayableFare < 1) {
-            throw new errors_1.ValidationError('Razorpay checkout requires a payable fare of at least INR 1');
+            throw new errors_1.ValidationError('Cashfree checkout requires a payable fare of at least INR 1');
         }
         // 4. Generate unique booking number
         const bookingNumber = this.generateBookingNumber();
@@ -206,6 +211,8 @@ class BookingsService {
             // Serializing the hold prevents duplicate bookings and duplicate wallet debits.
             await tx.$queryRaw `SELECT id FROM seat_holds WHERE id = ${hold.id}::uuid FOR UPDATE`;
             const currentHold = await tx.seatHold.findUniqueOrThrow({ where: { id: hold.id } });
+            if (currentHold.status !== client_1.HoldStatus.ACTIVE || currentHold.expiresAt <= new Date() || currentHold.userId !== hold.userId)
+                throw new errors_1.ConflictError('Seat hold changed during checkout');
             if (currentHold.bookingId) {
                 const existing = await tx.booking.findUniqueOrThrow({ where: { id: currentHold.bookingId }, include: { seats: true, passengers: true } });
                 checkCheckoutPreferences(existing);
@@ -216,7 +223,7 @@ class BookingsService {
                 await tx.$queryRaw `SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
                 const customer = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { walletBalance: true } });
                 walletAmount = Math.min(Number(customer.walletBalance), effectivePayableFare);
-                // Razorpay's minimum order is INR 1; keep any fractional remainder in the wallet.
+                // Cashfree's minimum order is INR 1; keep any fractional remainder in the wallet.
                 if (effectivePayableFare - walletAmount > 0 && effectivePayableFare - walletAmount < 1)
                     walletAmount = Math.max(0, effectivePayableFare - 1);
                 walletAmount = Math.round(walletAmount * 100) / 100;
@@ -224,8 +231,8 @@ class BookingsService {
             const createdBooking = await tx.booking.create({
                 data: {
                     userId: userId ?? null,
-                    agentId: null,
-                    userType: 'CUSTOMER',
+                    agentId,
+                    userType: agentId ? 'AGENT' : 'CUSTOMER',
                     bookingNumber,
                     status: client_1.BookingStatus.HELD,
                     providerName: 'GDS',
@@ -332,7 +339,7 @@ class BookingsService {
     }
     /**
      * Unified Checkout Session Creation:
-     * Consolidates Booking persistence + Gateway Intent generation in a single atomic pipeline.
+     * Persists the booking before contacting the external gateway.
      * Eliminates 3 separate mobile network hops and ensures instant checkout launch.
      */
     async createCheckoutSession(input, userId, explicitAgentId) {
@@ -340,14 +347,14 @@ class BookingsService {
         const booking = await this.createBooking(input, userId, explicitAgentId);
         if (Number(booking.totalFare) === Number(booking.walletAmount)) {
             const confirmed = await this.confirmBooking(booking.id);
-            return { booking: confirmed, paymentIntent: null, confirmed: true };
+            return { booking: confirmed, paymentIntent: null, confirmed: confirmed.status === client_1.BookingStatus.CONFIRMED };
         }
         // 2. Generate payment intent via PaymentsService
         const { PaymentsService } = await Promise.resolve().then(() => __importStar(require('../payments/payments.service')));
         const paymentsService = PaymentsService.getInstance();
         const paymentIntent = await paymentsService.createPaymentIntent({
             bookingId: booking.id,
-            gateway: input.gateway || 'RAZORPAY',
+            gateway: input.gateway || 'CASHFREE',
             paymentMode: input.paymentMode,
             redirectUrl: input.redirectUrl,
         }, userId);

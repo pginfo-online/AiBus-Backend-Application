@@ -366,7 +366,7 @@ export function startHoldExpiryWorker() {
 
 /**
  * 3. Refund Processing Worker
- * Dispatches refunds to payment gateway (Razorpay) and updates database records
+ * Dispatches refunds to payment gateway (Cashfree) and updates database records
  */
 export function startRefundWorker() {
   return createWorker(QueueName.REFUND_PROCESSING, async (job) =>
@@ -378,11 +378,7 @@ export async function processRefund(data: {
   gatewayPaymentId?: string;
   merchantTxnId?: string;
 }) {
-  const { refundId, gatewayPaymentId, merchantTxnId } = data as {
-    refundId: string;
-    gatewayPaymentId?: string;
-    merchantTxnId?: string;
-  };
+  const { refundId } = data;
   const prisma = getPrismaClient();
 
   workerLogger.info({ refundId }, "Processing refund");
@@ -397,6 +393,7 @@ export async function processRefund(data: {
     return;
   }
 
+  if (refund.destination === 'WALLET' || refund.status === RefundStatus.REVERSED) return;
   if (refund.status === RefundStatus.COMPLETED) {
     workerLogger.info({ refundId }, "Refund already completed (idempotent)");
     return;
@@ -411,23 +408,24 @@ export async function processRefund(data: {
     where: {
       id: refundId,
       updatedAt: refund.updatedAt,
-      status: { not: RefundStatus.COMPLETED },
+      status: { in: [RefundStatus.PENDING, RefundStatus.FAILED, RefundStatus.PROCESSING] },
+      destination: 'ORIGINAL_PAYMENT_METHOD',
     },
     data: { status: RefundStatus.PROCESSING, retryCount: { increment: 1 } },
   });
 
   if (!claim.count) return;
-  const originalTxnId = merchantTxnId || refund.payment?.merchantTxnId;
+  const originalTxnId = refund.payment?.merchantTxnId;
   const originalPaymentId =
-    gatewayPaymentId || refund.payment?.gatewayPaymentId;
+    refund.payment?.gatewayPaymentId;
   const targetGateway = refund.payment?.gateway;
 
-  if (targetGateway === "RAZORPAY" && originalPaymentId) {
+  if (targetGateway === "CASHFREE" && originalTxnId && originalPaymentId) {
     const merchantRefundId = refundId;
     const orchestrator = PaymentOrchestrator.getInstance();
     const refundResult = await orchestrator.processRefund(targetGateway, {
       merchantRefundId,
-      originalMerchantTxnId: originalTxnId || merchantRefundId,
+      originalMerchantTxnId: originalTxnId,
       gatewayPaymentId: originalPaymentId,
       gatewayRefundId: refund.gatewayRefundId ?? undefined,
       amount: Number(refund.amount),
@@ -538,7 +536,7 @@ export async function processRefund(data: {
     });
     workerLogger.error(
       { refundId },
-      "Cannot process refund automatically: original Razorpay payment required",
+      "Cannot process refund automatically: original Cashfree payment required",
     );
   }
 }
@@ -708,7 +706,7 @@ export async function scheduleDailyReconciliationJob() {
 
 /**
  * 7. Payment Reconciliation Worker
- * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ * Verifies pending/disputed payment transactions with Cashfree and triggers confirmation.
  */
 export function startPaymentReconciliationWorker() {
   return createWorker(QueueName.PAYMENT_RECONCILIATION, async (job) => {

@@ -8,6 +8,7 @@ const zod_1 = require("zod");
 exports.listNotificationsQuerySchema = zod_1.z.object({
     page: zod_1.z.coerce.number().int().positive().optional().default(1),
     limit: zod_1.z.coerce.number().int().positive().max(100).optional().default(20),
+    search: zod_1.z.string().trim().optional(),
     channel: zod_1.z.enum(['EMAIL', 'SMS', 'PUSH', 'WHATSAPP']).optional(),
     type: zod_1.z.enum([
         'BOOKING_CONFIRMATION',

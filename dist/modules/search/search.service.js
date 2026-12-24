@@ -71,11 +71,9 @@ class SearchService {
         let fromCityName = commonCityMap[Number(fromCityId)] || 'Origin';
         let toCityName = commonCityMap[Number(toCityId)] || 'Destination';
         try {
-            const cities = await cities_service_1.CitiesService.getInstance().getCities();
-            const fromMatch = cities.find((c) => Number(c.CityId || c.providerCityId) === Number(fromCityId));
+            const [fromMatch, toMatch] = await cities_service_1.CitiesService.getInstance().getCityPair(fromCityId, toCityId);
             if (fromMatch)
                 fromCityName = fromMatch.name || fromMatch.City;
-            const toMatch = cities.find((c) => Number(c.CityId || c.providerCityId) === Number(toCityId));
             if (toMatch)
                 toCityName = toMatch.name || toMatch.City;
         }
@@ -94,7 +92,9 @@ class SearchService {
         const seatsService = seats_service_1.SeatsService.getInstance();
         const enriched = [...buses];
         const batchSize = 5;
-        for (let i = 0; i < buses.length; i += batchSize) {
+        // Bound chart fan-out for large inventories. Checkout always refreshes the selected chart.
+        const limit = Math.min(buses.length, 10);
+        for (let i = 0; i < limit; i += batchSize) {
             const batch = buses.slice(i, i + batchSize);
             const settled = await Promise.allSettled(batch.map((bus) => seatsService.getSeatChart(bus.RouteBusId, {
                 fromCityId,

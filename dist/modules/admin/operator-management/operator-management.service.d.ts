@@ -34,6 +34,8 @@ export declare class OperatorManagementService {
     getOperatorBookings(operatorId: string, query: {
         page?: number;
         limit?: number;
+        startDate?: string;
+        endDate?: string;
     }): Promise<PaginatedResult<any>>;
 }
 //# sourceMappingURL=operator-management.service.d.ts.map

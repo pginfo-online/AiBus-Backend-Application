@@ -1,3 +1,5 @@
+> Historical snapshot. See [the December release review](ProductionReview.md) for the current payment implementation, test evidence and release blockers.
+
 # AiBus backend audit and live verification
 
 5 November 2026 · India Standard Time

@@ -87,6 +87,8 @@ class CancellationsService {
     async cancelSeats(identifier, reason, userId, refundToWallet = false) {
         const prisma = (0, database_1.getPrismaClient)();
         const booking = await this.owned(identifier, userId);
+        if (refundToWallet && (booking.agentId || !booking.userId))
+            throw new errors_1.ValidationError("Wallet refunds require an account");
         // A retry during uncertain cancellation reads the saved operation; it never reissues CancelSeats.
         const outstanding = booking.cancellations.find((c) => c.status === "REQUESTED");
         if (outstanding)
@@ -298,11 +300,22 @@ class CancellationsService {
                         where: { bookingId: booking.id },
                         data: {
                             reversedAt: new Date(),
-                            reversalAmt: { increment: reversed },
+                            // The initial value is nullable. SQL NULL + amount stays NULL.
+                            reversalAmt: Number(booking.commissionSnapshot.reversalAmt ?? 0) + reversed,
                         },
                     });
                 walletRemaining = amount;
                 gatewayRemaining = 0;
+            }
+            else if (booking.agentId && booking.commissionSnapshot && grossTotal > 0) {
+                // Cashfree captured the full fare. Reverse the commission entitlement
+                // independently, without reducing the customer's refund.
+                const commission = Number(booking.commissionSnapshot.commissionAmt);
+                const reversalAmt = Math.min(commission, Math.round(commission * refundAmount / grossTotal * 100) / 100);
+                await tx.commissionSnapshot.update({
+                    where: { bookingId: booking.id },
+                    data: { reversalAmt, reversedAt: new Date() },
+                });
             }
             const split = (0, refundMath_1.splitRefund)(amount, walletRemaining, gatewayRemaining);
             const created = [];
@@ -313,7 +326,7 @@ class CancellationsService {
                 const source = funding === "WALLET" || pending.refundToWallet
                     ? "WALLET"
                     : "ORIGINAL_PAYMENT_METHOD";
-                const paymentId = source === "WALLET" && payment.gateway !== "WALLET"
+                const paymentId = funding === "WALLET" && payment.gateway !== "WALLET"
                     ? null
                     : payment.id;
                 if (value <= 0)

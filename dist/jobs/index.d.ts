@@ -14,7 +14,7 @@ export declare function reconcileBooking(data: {
 export declare function startHoldExpiryWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
 /**
  * 3. Refund Processing Worker
- * Dispatches refunds to payment gateway (Razorpay) and updates database records
+ * Dispatches refunds to payment gateway (Cashfree) and updates database records
  */
 export declare function startRefundWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
 export declare function processRefund(data: {
@@ -40,7 +40,7 @@ export declare function startLedgerReconciliationWorker(): import("bullmq").Work
 export declare function scheduleDailyReconciliationJob(): Promise<void>;
 /**
  * 7. Payment Reconciliation Worker
- * Verifies pending/disputed payment transactions with Razorpay and triggers confirmation.
+ * Verifies pending/disputed payment transactions with Cashfree and triggers confirmation.
  */
 export declare function startPaymentReconciliationWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
 /**

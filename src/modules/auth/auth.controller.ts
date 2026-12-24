@@ -1,3 +1,4 @@
+import {isProduction} from '../../config/env';
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from './auth.service';
 import { ApiResponse } from '../../shared/utils/response';
@@ -27,7 +28,7 @@ export class AuthController {
       // Set refresh token in HTTP-only cookie as well for web clients
       res.cookie('refreshToken', result.tokens.refreshToken, {
         httpOnly: true,
-        secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+        secure: isProduction || req.secure,
         sameSite: 'lax',
         path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -41,7 +42,7 @@ export class AuthController {
 
   public refreshToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const rawToken = req.body.refreshToken || req.cookies?.refreshToken;
+      const rawToken = req.body?.refreshToken || req.cookies?.refreshToken;
       const deviceInfo = req.headers['user-agent'];
       const ipAddress = req.ip;
 
@@ -49,7 +50,7 @@ export class AuthController {
 
       res.cookie('refreshToken', tokens.refreshToken, {
         httpOnly: true,
-        secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+        secure: isProduction || req.secure,
         sameSite: 'lax',
         path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -80,7 +81,7 @@ export class AuthController {
       // Set refresh token in HTTP-only cookie as well for web clients
       res.cookie('refreshToken', result.tokens.refreshToken, {
         httpOnly: true,
-        secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+        secure: isProduction || req.secure,
         sameSite: 'lax',
         path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -105,7 +106,7 @@ export class AuthController {
 
       res.clearCookie('refreshToken', {
         httpOnly: true,
-        secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+        secure: isProduction || req.secure,
         sameSite: 'lax',
         path: '/',
       });

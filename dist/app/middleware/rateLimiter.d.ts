@@ -1,3 +1,4 @@
-export declare const apiRateLimiter: import("express-rate-limit").RateLimitRequestHandler;
-export declare const authRateLimiter: import("express-rate-limit").RateLimitRequestHandler;
+import { type RateLimitRequestHandler } from 'express-rate-limit';
+export declare const apiRateLimiter: RateLimitRequestHandler;
+export declare const authRateLimiter: RateLimitRequestHandler;
 //# sourceMappingURL=rateLimiter.d.ts.map

@@ -39,7 +39,7 @@ function getRedisBaseOptions() {
     const tlsNeeded = isTlsRequired();
     return {
         password: env_1.env.REDIS_PASSWORD || undefined,
-        tls: tlsNeeded ? { rejectUnauthorized: false } : undefined,
+        tls: tlsNeeded ? { rejectUnauthorized: true } : undefined,
         keyPrefix: env_1.env.REDIS_KEY_PREFIX,
         maxRetriesPerRequest: null, // Required for BullMQ compatibility
         enableReadyCheck: true,
@@ -143,7 +143,7 @@ function createBullMQConnection() {
     const tlsNeeded = isTlsRequired();
     const connection = new ioredis_1.default(env_1.env.REDIS_URL, {
         password: env_1.env.REDIS_PASSWORD || undefined,
-        tls: tlsNeeded ? { rejectUnauthorized: false } : undefined,
+        tls: tlsNeeded ? { rejectUnauthorized: true } : undefined,
         maxRetriesPerRequest: null,
         enableReadyCheck: false,
         lazyConnect: true,

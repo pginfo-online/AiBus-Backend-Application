@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AuthController } from './auth.controller';
-import { validate, authRateLimiter, apiRateLimiter } from '../../app/middleware';
+import { validate, authRateLimiter } from '../../app/middleware';
 import { registerSchema, loginSchema, refreshTokenSchema, sendOtpSchema, verifyOtpSchema } from './auth.validation';
 
 const authRouter = Router();
@@ -15,8 +15,8 @@ authRouter.post('/register', authRateLimiter, validate({ body: registerSchema })
 authRouter.post('/login', authRateLimiter, validate({ body: loginSchema }), controller.login);
 
 // Session lifecycle endpoints — use general API rate limiter so active sessions are never throttled on refresh/logout
-authRouter.post('/refresh', apiRateLimiter, controller.refreshToken);
-authRouter.post('/logout', apiRateLimiter, controller.logout);
+authRouter.post('/refresh', controller.refreshToken);
+authRouter.post('/logout', controller.logout);
 
 export { authRouter };
 export default authRouter;

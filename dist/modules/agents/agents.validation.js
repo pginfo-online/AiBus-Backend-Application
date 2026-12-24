@@ -8,7 +8,7 @@ const zod_1 = require("zod");
 exports.registerAgentSchema = zod_1.z.object({
     businessName: zod_1.z.string().min(2).max(200),
     contactPersonName: zod_1.z.string().min(2).max(100),
-    email: zod_1.z.string().email(),
+    email: zod_1.z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
     phone: zod_1.z.string().regex(/^\+?[0-9]{10,15}$/, 'Invalid phone number'),
     password: zod_1.z.string().min(8).max(64),
     businessAddress: zod_1.z.string().min(5).max(500),
@@ -46,7 +46,7 @@ exports.submitKycDocSchema = zod_1.z.object({
         'OWNER_IDENTITY',
         'CANCELLED_CHEQUE',
     ]),
-    fileUrl: zod_1.z.string().url(),
+    fileUrl: zod_1.z.url({ protocol: /^https$/ }).max(2048),
     storageKey: zod_1.z.string().min(1),
 });
 // ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ exports.addBankAccountSchema = zod_1.z.object({
 // Staff Invite
 // ---------------------------------------------------------------------------
 exports.inviteStaffSchema = zod_1.z.object({
-    email: zod_1.z.string().email(),
+    email: zod_1.z.string().trim().email().toLowerCase().refine(v => !v.endsWith('@mobile.aibus.app')),
     role: zod_1.z.enum(['MANAGER', 'BOOKING_AGENT', 'ACCOUNTANT', 'VIEWER']).default('BOOKING_AGENT'),
     permissions: zod_1.z.record(zod_1.z.string(), zod_1.z.boolean()).optional(),
 });
@@ -75,8 +75,8 @@ exports.updateStaffRoleSchema = zod_1.z.object({
 // Wallet Top-up
 // ---------------------------------------------------------------------------
 exports.initiateTopupSchema = zod_1.z.object({
-    amount: zod_1.z.number().min(100).max(500000), // INR: min 100, max 5 lakh
-    gateway: zod_1.z.enum(['RAZORPAY', 'AUTO']).default('AUTO').optional(),
+    amount: zod_1.z.number().min(100).max(500000).multipleOf(0.01), // INR: min 100, max 5 lakh
+    gateway: zod_1.z.enum(['CASHFREE', 'AUTO']).default('AUTO').optional(),
     redirectUrl: zod_1.z.string().url().optional(),
     idempotencyKey: zod_1.z.string().uuid().optional(),
 });

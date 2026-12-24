@@ -85,7 +85,9 @@ export function adminAudit(moduleName: string) {
       const prisma = getPrismaClient();
 
       // Extract resource info from route params
-      const resourceId = (req.params as Record<string, string>).id || null;
+      const params = req.params as Record<string, string>;
+      const resourceId =
+        params.id || params.agentId || params.ruleId || params.key || params.gateway || null;
       const action = `${req.method} ${req.route?.path || req.path}`;
 
       // Fire-and-forget — don't block the response
@@ -99,8 +101,8 @@ export function adminAudit(moduleName: string) {
             resourceId,
             details: JSON.parse(
               JSON.stringify({
-                body: sanitizeBody(req.body),
-                query: req.query,
+                bodyFields: Object.keys(req.body ?? {}),
+                queryFields: Object.keys(req.query ?? {}),
                 statusCode: res.statusCode,
               })
             ),
@@ -132,7 +134,7 @@ const ADMIN_ROLES = [UserRole.SUPPORT, UserRole.SUPPORT_AGENT, UserRole.ADMIN, U
  * Composite middleware: enforces that the user is authenticated AND has an admin role.
  * Use this at the top-level admin router to DRY up individual route definitions.
  */
-export function requireAdmin(req: Request, _res: Response, next: NextFunction): void {
+export async function requireAdmin(req: Request, _res: Response, next: NextFunction): Promise<void> {
   if (!req.user) {
     next(new AuthenticationError('Admin authentication required'));
     return;
@@ -147,6 +149,12 @@ export function requireAdmin(req: Request, _res: Response, next: NextFunction): 
     return;
   }
 
+  const current = await getPrismaClient().user.findUnique({
+    where: { id: req.user.sub }, select: { status: true, role: true },
+  });
+  if (current?.status !== 'ACTIVE' || current.role !== req.user.role) {
+    return next(new AuthorizationError('Admin access has changed'));
+  }
   next();
 }
 
@@ -154,30 +162,6 @@ export function requireAdmin(req: Request, _res: Response, next: NextFunction): 
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Strip sensitive fields from request body before logging.
- */
-function sanitizeBody(body: Record<string, unknown> | undefined): Record<string, unknown> | null {
-  if (!body || typeof body !== 'object') return null;
-
-  const sensitiveKeys = new Set([
-    'password', 'passwordHash', 'token', 'refreshToken', 'accessToken',
-    'secret', 'clientSecret', 'apiKey', 'cvv', 'cardNumber', 'creditCard',
-  ]);
-
-  const sanitized: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(body)) {
-    sanitized[key] = sensitiveKeys.has(key.toLowerCase()) ? '[REDACTED]' : value;
-  }
-  return sanitized;
-}
-
-/**
- * Extract client IP from request, respecting proxy headers.
- */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') return forwarded.split(',')[0].trim();
-  if (Array.isArray(forwarded)) return forwarded[0];
-  return req.socket?.remoteAddress || 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }

@@ -106,6 +106,7 @@ export class TicketsController {
         await this.ticketsService.generateTicketPdfBuffer(
           identifier,
           req.user?.sub,
+          Boolean(req.params.id),
         );
 
       res.setHeader("Content-Type", "application/pdf");

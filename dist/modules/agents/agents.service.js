@@ -120,7 +120,7 @@ class AgentsService {
         const prisma = (0, database_1.getPrismaClient)();
         const agent = await prisma.agent.findUnique({
             where: { id: agentId },
-            include: { wallet: true, kycDocuments: true, bankAccounts: true, staff: { include: { user: true } } },
+            include: { wallet: true },
         });
         if (!agent)
             throw new errors_1.NotFoundError('Agent not found');
@@ -210,26 +210,29 @@ class AgentsService {
         const agent = await prisma.agent.findUnique({ where: { id: agentId } });
         if (!agent)
             throw new errors_1.NotFoundError('Agent not found');
-        // If isPrimary, demote existing primary
-        if (input.isPrimary) {
-            await prisma.agentBankAccount.updateMany({
-                where: { agentId, isPrimary: true },
-                data: { isPrimary: false },
+        return prisma.$transaction(async (tx) => {
+            await tx.$queryRaw `SELECT id FROM agents WHERE id = ${agentId}::uuid FOR UPDATE`;
+            // If isPrimary, demote existing primary
+            if (input.isPrimary) {
+                await tx.agentBankAccount.updateMany({
+                    where: { agentId, isPrimary: true },
+                    data: { isPrimary: false },
+                });
+            }
+            const account = await tx.agentBankAccount.create({
+                data: {
+                    agentId,
+                    accountHolderName: input.accountHolderName,
+                    accountNumber: input.accountNumber,
+                    ifscCode: input.ifscCode,
+                    bankName: input.bankName,
+                    isPrimary: input.isPrimary ?? false,
+                    // Freeze withdrawals for 48h after adding new bank account
+                    withdrawFreezeUntil: new Date(Date.now() + 48 * 60 * 60 * 1000),
+                },
             });
-        }
-        const account = await prisma.agentBankAccount.create({
-            data: {
-                agentId,
-                accountHolderName: input.accountHolderName,
-                accountNumber: input.accountNumber,
-                ifscCode: input.ifscCode,
-                bankName: input.bankName,
-                isPrimary: input.isPrimary ?? false,
-                // Freeze withdrawals for 48h after adding new bank account
-                withdrawFreezeUntil: new Date(Date.now() + 48 * 60 * 60 * 1000),
-            },
+            return account;
         });
-        return account;
     }
     async listBankAccounts(agentId) {
         const prisma = (0, database_1.getPrismaClient)();
@@ -337,7 +340,15 @@ class AgentsService {
     async getWalletStatement(agentId, page = 1, limit = 50, fromDate, toDate) {
         const prisma = (0, database_1.getPrismaClient)();
         const skip = (page - 1) * limit;
-        const where = { agentId };
+        // Present only the agency side of double-entry postings. Booking debits already
+        // include commission. Cancellation reversals are separate debits.
+        const where = {
+            agentId,
+            OR: [
+                { type: { in: ['AGENT_WALLET_DEBIT', 'AGENT_WALLET_CREDIT', 'AGENT_WALLET_TOPUP', 'REFUND_CREDIT', 'MANUAL_ADJUSTMENT'] } },
+                { type: 'COMMISSION_REVERSAL', idempotencyKey: { endsWith: ':commission_reversal_debit' } },
+            ],
+        };
         if (fromDate || toDate) {
             where.postedAt = {};
             if (fromDate) {
@@ -350,16 +361,14 @@ class AgentsService {
         const [rawEntries, total] = await Promise.all([
             prisma.ledgerEntry.findMany({
                 where,
-                orderBy: { postedAt: 'desc' },
+                orderBy: [{ postedAt: 'desc' }, { id: 'desc' }],
                 skip,
                 take: limit,
             }),
             prisma.ledgerEntry.count({ where }),
         ]);
         const entries = rawEntries.map((e) => {
-            const isCredit = Number(e.creditAmount) > 0 ||
-                e.type.includes('CREDIT') ||
-                e.type.includes('TOPUP');
+            const isCredit = Number(e.creditAmount) > 0;
             const amount = Number(e.creditAmount) > 0
                 ? Number(e.creditAmount)
                 : Number(e.debitAmount) > 0
@@ -370,7 +379,7 @@ class AgentsService {
                 entryType: isCredit ? 'CREDIT' : 'DEBIT',
                 accountType: e.type,
                 amount,
-                balanceAfter: 0,
+                referenceId: e.bookingId ?? e.topupId ?? e.id,
                 debitAmount: Number(e.debitAmount),
                 creditAmount: Number(e.creditAmount),
                 postedAt: e.postedAt.toISOString(),
@@ -437,10 +446,10 @@ class AgentsService {
     // --------------------------------------------------------------------------
     // 8. Wallet Top-up Confirmation (called from payment webhook)
     // --------------------------------------------------------------------------
-    async confirmTopup(merchantTxnId, gatewayPaymentId, agentId) {
+    async confirmTopup(merchantTxnId, gatewayPaymentId, agentId, source = 'client') {
         const prisma = (0, database_1.getPrismaClient)();
         const topup = await prisma.walletTopup.findUnique({ where: { merchantTxnId } });
-        if (!topup || topup.agentId !== agentId || topup.gateway !== 'RAZORPAY') {
+        if (!topup || topup.agentId !== agentId || topup.gateway !== 'CASHFREE') {
             throw new errors_1.NotFoundError('Top-up not found');
         }
         if (topup.status === client_1.TopupStatus.COMPLETED) {
@@ -448,9 +457,11 @@ class AgentsService {
             return topup;
         }
         const amount = Number(topup.amount);
-        const verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment('RAZORPAY', {
+        const verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment('CASHFREE', {
             merchantTxnId, gatewayOrderId: topup.gatewayOrderId ?? undefined, gatewayPaymentId,
         });
+        if (source === 'recovery' && !verified.success)
+            return topup;
         if (!verified.success || verified.amount !== amount || !verified.gatewayPaymentId) {
             throw new errors_1.ValidationError('Top-up payment has not been captured for this order and amount');
         }
@@ -462,7 +473,7 @@ class AgentsService {
                 data: {
                     status: client_1.TopupStatus.COMPLETED,
                     gatewayPaymentId: verified.gatewayPaymentId,
-                    webhookVerified: true,
+                    webhookVerified: source === 'webhook',
                     completedAt: new Date(),
                 },
             });
@@ -518,11 +529,12 @@ class AgentsService {
                 where,
                 include: {
                     commissionSnapshot: true,
+                    refunds: { select: { amount: true, status: true, destination: true } },
                     ticket: { select: { ticketNumber: true, pnrNumber: true, pdfUrl: true } },
                     passengers: true,
                     seats: true,
                 },
-                orderBy: { createdAt: 'desc' },
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
                 skip,
                 take: limit,
             }),
@@ -546,6 +558,7 @@ class AgentsService {
                     : new Date(`${toDate}T23:59:59.999Z`);
             }
         }
+        where.booking = { status: { in: ['CONFIRMED', 'CANCELLED', 'CANCELLATION_REQUESTED', 'CANCELLATION_FAILED', 'REFUND_PENDING', 'REFUNDED'] } };
         const rawSnapshots = await prisma.commissionSnapshot.findMany({
             where,
             include: {

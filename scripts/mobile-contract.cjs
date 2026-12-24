@@ -35,7 +35,7 @@ async function run() {
     undefined,
     [400, 422],
   );
-  await call("payments/webhook/razorpay", "POST", {}, [403]);
+  await call("payments/webhook/cashfree", "POST", {}, [403]);
   await call("offers");
   const phone = "9999999102";
   const otp = (await call("auth/otp/send", "POST", { phone })).debugOtp;

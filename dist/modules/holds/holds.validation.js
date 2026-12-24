@@ -11,7 +11,7 @@ const validPersonName = zod_1.z
     .refine((v) => /^\p{L}[\p{L}\p{M} .'’\-]*$/u.test(v) &&
     (v.match(/\p{L}/gu)?.length ?? 0) >= 2, "Name must contain letters only (no numbers or symbols)");
 exports.passengerHoldSchema = zod_1.z.object({
-    seatNo: zod_1.z.string().min(1, "seatNo is required"),
+    seatNo: zod_1.z.string().trim().min(1, "seatNo is required").max(32),
     seatTypeId: zod_1.z.coerce.number().int().nonnegative().default(1),
     fare: zod_1.z.coerce.number().nonnegative(),
     gender: zod_1.z.preprocess((value) => {
@@ -38,15 +38,15 @@ exports.holdSeatsSchema = zod_1.z.object({
         ? val.split("T")[0]
         : val.includes(" ")
             ? val.split(" ")[0]
-            : val),
+            : val).pipe(zod_1.z.iso.date()),
     busId: zod_1.z.coerce.number().int().nonnegative(),
-    pickupId: zod_1.z.coerce.string().min(1).default("1"),
-    dropoffId: zod_1.z.coerce.string().min(1).default("1"),
+    pickupId: zod_1.z.string().trim().min(1).max(64).or(zod_1.z.number().int().positive().transform(String)),
+    dropoffId: zod_1.z.string().trim().min(1).max(64).or(zod_1.z.number().int().positive().transform(String)),
     contactInfo: zod_1.z.object({
         customerName: validPersonName.default("Traveller"),
         email: zod_1.z.string().trim().email().max(254),
-        phone: zod_1.z.string().trim().min(1).default("9876543210"),
-        mobile: zod_1.z.string().trim().min(1).default("9876543210"),
+        phone: zod_1.z.string().trim().regex(/^\+?[1-9]\d{7,14}$/),
+        mobile: zod_1.z.string().trim().regex(/^\+?[1-9]\d{7,14}$/),
         state: zod_1.z.enum(indianStates_1.INDIAN_STATES).optional(),
     }),
     gstDetails: zod_1.z

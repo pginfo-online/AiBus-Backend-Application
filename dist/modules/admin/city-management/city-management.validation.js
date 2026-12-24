@@ -10,10 +10,13 @@ exports.listCitiesQuerySchema = zod_1.z.object({
     limit: zod_1.z.coerce.number().int().positive().max(100).optional().default(20),
     search: zod_1.z.string().trim().optional(),
     state: zod_1.z.string().trim().optional(),
+    providerName: zod_1.z.string().trim().optional(),
     active: zod_1.z
         .enum(['true', 'false'])
         .optional()
         .transform((val) => (val === undefined ? undefined : val === 'true')),
+    startDate: zod_1.z.string().optional(),
+    endDate: zod_1.z.string().optional(),
     sortBy: zod_1.z.enum(['name', 'state', 'createdAt', 'active']).optional().default('name'),
     sortOrder: zod_1.z.enum(['asc', 'desc']).optional().default('asc'),
 }).strict();

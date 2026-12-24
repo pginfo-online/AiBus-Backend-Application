@@ -5,6 +5,7 @@ import {
   ManualAdjustmentBody,
 } from './ledger-management.validation';
 import { ApiResponse } from '../../../shared/utils/response';
+import { sendCsvResponse } from '../admin.utils';
 
 export class LedgerManagementController {
   private static instance: LedgerManagementController;
@@ -26,6 +27,29 @@ export class LedgerManagementController {
       const query = (req as any).validatedQuery as ListLedgerQuery || req.query;
       const result = await this.ledgerService.listLedgerEntries(query);
       ApiResponse.success(res, result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public exportLedgerEntries = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const query = ((req as any).validatedQuery as ListLedgerQuery) || req.query;
+      const rows = await this.ledgerService.exportLedgerEntries(query);
+      const headers = [
+        'id',
+        'batchId',
+        'type',
+        'agentName',
+        'bookingNumber',
+        'description',
+        'referenceId',
+        'debitAmount',
+        'creditAmount',
+        'currency',
+        'postedAt',
+      ];
+      sendCsvResponse(res, `ledger-entries-${Date.now()}.csv`, headers, rows);
     } catch (error) {
       next(error);
     }

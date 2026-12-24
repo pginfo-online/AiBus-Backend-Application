@@ -8,7 +8,7 @@ import { ProviderError } from '../../shared/errors';
 
 export class CitiesService {
   private static instance: CitiesService;
-  private cityCache?: { rows: CityResult[]; index: CityIndex; expiresAt: number };
+  private cityCache?: { rows: CityResult[]; index: CityIndex; byId: Map<number, CityResult>; expiresAt: number };
   private loadingCities?: Promise<CityResult[]>;
   private gdsAdapter: GdsAdapter;
   private citiesLogger = logger.child({ module: 'cities-service' });
@@ -68,12 +68,20 @@ export class CitiesService {
   public async getCities(query?: string, limit?: number, popular?: boolean) {
     if (!this.cityCache || this.cityCache.expiresAt <= Date.now()) {
       this.loadingCities ??= this.loadCities().then((rows) => {
-        this.cityCache = { rows, index: new CityIndex(rows), expiresAt: Date.now() + 60_000 };
+        const byId = new Map<number, CityResult>();
+        for (const row of rows) if (!byId.has(row.CityId)) byId.set(row.CityId, row);
+        this.cityCache = { rows, byId, index: new CityIndex(rows), expiresAt: Date.now() + 60_000 };
         return rows;
       }).finally(() => { this.loadingCities = undefined; });
       await this.loadingCities;
     }
     return this.cityCache!.index.search(query, limit, popular);
+  }
+
+  public async getCityPair(from: number, to: number) {
+    await this.getCities();
+    const index = this.cityCache!.byId;
+    return [index.get(from), index.get(to)] as const;
   }
 
   public async syncCities(): Promise<number> {

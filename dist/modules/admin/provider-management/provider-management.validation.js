@@ -8,10 +8,12 @@ const zod_1 = require("zod");
 exports.listProviderTransactionsQuerySchema = zod_1.z.object({
     page: zod_1.z.coerce.number().int().positive().optional().default(1),
     limit: zod_1.z.coerce.number().int().positive().max(100).optional().default(20),
+    search: zod_1.z.string().trim().optional(),
     providerName: zod_1.z.string().trim().optional(),
     operation: zod_1.z.string().trim().optional(),
     bookingId: zod_1.z.string().uuid().optional(),
     responseStatus: zod_1.z.coerce.number().int().optional(),
+    statusGroup: zod_1.z.enum(['success', 'error']).optional(),
     startDate: zod_1.z.string().optional(),
     endDate: zod_1.z.string().optional(),
     sortBy: zod_1.z.enum(['createdAt', 'durationMs', 'responseStatus']).optional().default('createdAt'),
