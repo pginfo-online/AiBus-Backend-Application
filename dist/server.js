@@ -39,12 +39,12 @@ async function bootstrap() {
             }
         }
         // 2. Connect to Redis (robust 5-retry strategy; degrades gracefully if unavailable)
+        let canStartWorkers = false;
         try {
             const redisConnected = await (0, redis_1.connectRedis)(5);
             if (redisConnected) {
                 if ((0, redis_1.isBullMqAvailable)()) {
-                    serverLogger.info('Redis connected successfully; initializing background workers');
-                    (0, jobs_1.initializeWorkers)();
+                    canStartWorkers = true;
                 }
                 else {
                     serverLogger.warn('Redis connected, but version is < 5.0.0; skipping BullMQ background workers while keeping Redis cache & locks active');
@@ -65,12 +65,23 @@ async function bootstrap() {
         catch (payErr) {
             serverLogger.warn({ err: payErr.message }, 'Payment Orchestrator initialization error (will retry dynamically on demand)');
         }
-        const stopRecovery = (0, recoveryLoop_1.startRecoveryLoop)();
-        // 4. Initialize Express application
+        // 4. Initialize Express application and bind port before starting background workers/recovery
         const app = (0, app_1.createApp)();
-        // 4. Start HTTP server
+        let stopRecovery;
         const server = app.listen(env_1.env.PORT, env_1.env.HOST, () => {
+            if (canStartWorkers) {
+                serverLogger.info('Redis connected successfully; initializing background workers');
+                (0, jobs_1.initializeWorkers)();
+            }
+            stopRecovery = (0, recoveryLoop_1.startRecoveryLoop)();
             serverLogger.info({ port: env_1.env.PORT, host: env_1.env.HOST, env: env_1.env.NODE_ENV }, `🚀 AiBus Backend running at http://${env_1.env.HOST}:${env_1.env.PORT}`);
+        });
+        server.on('error', async (err) => {
+            serverLogger.fatal({ err, port: env_1.env.PORT }, 'HTTP server failed to bind; shutting down');
+            await (0, queues_1.shutdownQueues)().catch(() => { });
+            await (0, redis_1.disconnectRedis)().catch(() => { });
+            await (0, database_1.disconnectDatabase)().catch(() => { });
+            process.exit(1);
         });
         // 5. Graceful shutdown handler
         let isShuttingDown = false;
@@ -78,7 +89,7 @@ async function bootstrap() {
             if (isShuttingDown)
                 return;
             isShuttingDown = true;
-            stopRecovery();
+            stopRecovery?.();
             serverLogger.info({ signal }, 'Graceful shutdown initiated...');
             // Force exit timeout to avoid hanging processes
             const forceExitTimer = setTimeout(() => {

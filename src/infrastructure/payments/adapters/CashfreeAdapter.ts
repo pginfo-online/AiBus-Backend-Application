@@ -1,4 +1,5 @@
-import { ValidationError } from "../../../shared/errors";
+import { ProviderError, ValidationError } from "../../../shared/errors";
+import { logger } from "../../logger";
 import axios from "axios";
 import {
   createHash,
@@ -66,6 +67,7 @@ function requestKey(operation: string) {
 
 export class CashfreeAdapter implements IPaymentGateway {
   readonly gatewayName = "CASHFREE" as const;
+  private readonly cfLogger = logger.child({ module: "cashfree-adapter" });
   private readonly client = axios.create({
     baseURL: env.CASHFREE_URL + "/pg",
     timeout: 8000,
@@ -101,6 +103,27 @@ export class CashfreeAdapter implements IPaymentGateway {
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
       if (status === 409 && key && body)
         return this.request(path + "/" + id.parse(key));
+      const data = axios.isAxiosError(err) ? err.response?.data : undefined;
+      const cfCode =
+        typeof data?.code === "string" ? data.code.slice(0, 80) : undefined;
+      const cfType =
+        typeof data?.type === "string" ? data.type.slice(0, 80) : undefined;
+      const cfMessage =
+        typeof data?.message === "string"
+          ? data.message.slice(0, 240)
+          : undefined;
+      if (status) {
+        this.cfLogger.error(
+          { status, path, cfCode, cfType, cfMessage },
+          "Cashfree API request rejected",
+        );
+      }
+      if (status === 400 || status === 422) {
+        throw new ProviderError(
+          "Cashfree",
+          cfMessage || `Cashfree rejected the request (${status})`,
+        );
+      }
       throw new Error(
         "Cashfree request failed (" + (status ?? "transport") + ")",
       );

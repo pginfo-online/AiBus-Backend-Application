@@ -14,6 +14,7 @@ import { CashfreeAdapter } from "./adapters/CashfreeAdapter";
 import {
   NotFoundError,
   ValidationError,
+  ProviderError,
   ProviderUnavailableError,
 } from "../../shared/errors";
 
@@ -118,7 +119,12 @@ export class PaymentOrchestrator {
       this.recordSuccess(adapter.gatewayName);
       return result;
     } catch (primaryErr: unknown) {
-      if (primaryErr instanceof ValidationError) throw primaryErr;
+      if (
+        primaryErr instanceof ValidationError ||
+        primaryErr instanceof ProviderError
+      ) {
+        throw primaryErr;
+      }
       const errMessage =
         primaryErr instanceof Error ? primaryErr.message : "Unknown error";
       gatewayLogger.error(

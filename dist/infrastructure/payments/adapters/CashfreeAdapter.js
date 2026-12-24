@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CashfreeAdapter = void 0;
 const errors_1 = require("../../../shared/errors");
+const logger_1 = require("../../logger");
 const axios_1 = __importDefault(require("axios"));
 const node_crypto_1 = require("node:crypto");
 const zod_1 = require("zod");
@@ -54,6 +55,7 @@ function requestKey(operation) {
 }
 class CashfreeAdapter {
     gatewayName = "CASHFREE";
+    cfLogger = logger_1.logger.child({ module: "cashfree-adapter" });
     client = axios_1.default.create({
         baseURL: env_1.env.CASHFREE_URL + "/pg",
         timeout: 8000,
@@ -85,6 +87,18 @@ class CashfreeAdapter {
             const status = axios_1.default.isAxiosError(err) ? err.response?.status : undefined;
             if (status === 409 && key && body)
                 return this.request(path + "/" + id.parse(key));
+            const data = axios_1.default.isAxiosError(err) ? err.response?.data : undefined;
+            const cfCode = typeof data?.code === "string" ? data.code.slice(0, 80) : undefined;
+            const cfType = typeof data?.type === "string" ? data.type.slice(0, 80) : undefined;
+            const cfMessage = typeof data?.message === "string"
+                ? data.message.slice(0, 240)
+                : undefined;
+            if (status) {
+                this.cfLogger.error({ status, path, cfCode, cfType, cfMessage }, "Cashfree API request rejected");
+            }
+            if (status === 400 || status === 422) {
+                throw new errors_1.ProviderError("Cashfree", cfMessage || `Cashfree rejected the request (${status})`);
+            }
             throw new Error("Cashfree request failed (" + (status ?? "transport") + ")");
         }
     }

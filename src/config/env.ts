@@ -133,6 +133,15 @@ function loadEnv(): Env {
   }
 
   const config = result.data;
+  if (
+    config.CASHFREE_URL === 'https://api.cashfree.com' &&
+    config.CASHFREE_RETURN_URL &&
+    !config.CASHFREE_RETURN_URL.startsWith('https://')
+  ) {
+    throw new Error(
+      'Live Cashfree (https://api.cashfree.com) requires an https:// CASHFREE_RETURN_URL (or leave it empty / use sandbox.cashfree.com for http://localhost)',
+    );
+  }
   if (config.NODE_ENV === 'production' &&
       (config.CASHFREE_URL !== 'https://api.cashfree.com' || !config.CASHFREE_CLIENT_ID ||
        !config.CASHFREE_CLIENT_SECRET || !config.CASHFREE_NOTIFY_URL ||

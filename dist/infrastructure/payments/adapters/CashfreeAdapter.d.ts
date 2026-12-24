@@ -1,6 +1,7 @@
 import type { IPaymentGateway, PaymentIntentParams, PaymentIntentResult, VerifyPaymentParams, PaymentVerificationResult, ProcessRefundParams, RefundResult, WebhookEventNormalized } from "../IPaymentGateway";
 export declare class CashfreeAdapter implements IPaymentGateway {
     readonly gatewayName: "CASHFREE";
+    private readonly cfLogger;
     private readonly client;
     isConfigured(): boolean;
     private request;

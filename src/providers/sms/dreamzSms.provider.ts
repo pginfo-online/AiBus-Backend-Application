@@ -86,7 +86,13 @@ export class DreamzSmsProvider {
       };
     }
 
-    if (!env.SMS_GATEWAY_URL.startsWith('https://') || !env.SMS_GATEWAY_MOBILE || !env.SMS_GATEWAY_PASSWORD || !env.SMS_GATEWAY_APIKEY) {
+    const requiresHttps = env.NODE_ENV === 'production';
+    if (
+      (requiresHttps && !env.SMS_GATEWAY_URL.startsWith('https://')) ||
+      !env.SMS_GATEWAY_MOBILE ||
+      !env.SMS_GATEWAY_PASSWORD ||
+      !env.SMS_GATEWAY_APIKEY
+    ) {
       throw new AppError({
         code: 'SMS_NOT_CONFIGURED',
         message: 'SMS delivery is unavailable',

@@ -73,8 +73,10 @@ class PaymentOrchestrator {
             return result;
         }
         catch (primaryErr) {
-            if (primaryErr instanceof errors_1.ValidationError)
+            if (primaryErr instanceof errors_1.ValidationError ||
+                primaryErr instanceof errors_1.ProviderError) {
                 throw primaryErr;
+            }
             const errMessage = primaryErr instanceof Error ? primaryErr.message : "Unknown error";
             gatewayLogger.error({
                 err: errMessage,

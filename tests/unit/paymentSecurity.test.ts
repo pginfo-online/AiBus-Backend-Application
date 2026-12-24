@@ -126,6 +126,58 @@ describe("Cashfree reconciliation", () => {
       "Cashfree request failed (transport)",
     );
   });
+  it("surfaces Cashfree 400 validation rejections as ProviderError without tripping the circuit breaker", async () => {
+    const axiosErr = Object.assign(new Error("Request failed with status code 400"), {
+      isAxiosError: true,
+      response: {
+        status: 400,
+        data: {
+          code: "order_meta.return_url_invalid",
+          type: "invalid_request_error",
+          message: "order_meta.return_url : url should be https",
+        },
+      },
+    });
+    Object.assign(adapter, { client: { request: vi.fn().mockRejectedValueOnce(axiosErr) } });
+    await expect(
+      adapter.createPaymentIntent({
+        bookingId: "booking-1",
+        bookingNumber: "AIB-1",
+        amount: 102,
+        currency: "INR",
+        customerName: "Madhav",
+        customerEmail: "madhav@example.com",
+        customerPhone: "9876543210",
+      }),
+    ).rejects.toMatchObject({
+      code: "PROVIDER_ERROR",
+      statusCode: 502,
+    });
+
+    const { PaymentOrchestrator } =
+      await import("../../src/infrastructure/payments/PaymentOrchestrator");
+    const orchestrator = PaymentOrchestrator.getInstance();
+    orchestrator.registerAdapter(adapter);
+    const beforeMetrics = orchestrator.getHealthMetrics().CASHFREE;
+    Object.assign(adapter, { client: { request: vi.fn().mockRejectedValueOnce(axiosErr) } });
+    await expect(
+      orchestrator.createPaymentIntent({
+        bookingId: "booking-1",
+        bookingNumber: "AIB-1",
+        amount: 102,
+        currency: "INR",
+        customerName: "Madhav",
+        customerEmail: "madhav@example.com",
+        customerPhone: "9876543210",
+      }),
+    ).rejects.toMatchObject({
+      code: "PROVIDER_ERROR",
+      statusCode: 502,
+    });
+    const afterMetrics = orchestrator.getHealthMetrics().CASHFREE;
+    expect(afterMetrics.failureCount).toBe(beforeMetrics.failureCount);
+    expect(orchestrator.isGatewayHealthy("CASHFREE")).toBe(true);
+  });
   it("reuses a stable idempotency key and polls accepted refunds without resubmission", async () => {
     const p = {
       merchantRefundId: "aaa-bbb",

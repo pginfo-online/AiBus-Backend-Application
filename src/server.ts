@@ -42,12 +42,12 @@ async function bootstrap() {
     }
 
     // 2. Connect to Redis (robust 5-retry strategy; degrades gracefully if unavailable)
+    let canStartWorkers = false;
     try {
       const redisConnected = await connectRedis(5);
       if (redisConnected) {
         if (isBullMqAvailable()) {
-          serverLogger.info('Redis connected successfully; initializing background workers');
-          initializeWorkers();
+          canStartWorkers = true;
         } else {
           serverLogger.warn(
             'Redis connected, but version is < 5.0.0; skipping BullMQ background workers while keeping Redis cache & locks active'
@@ -76,17 +76,28 @@ async function bootstrap() {
       );
     }
 
-    const stopRecovery = startRecoveryLoop();
-
-    // 4. Initialize Express application
+    // 4. Initialize Express application and bind port before starting background workers/recovery
     const app = createApp();
+    let stopRecovery: (() => void) | undefined;
 
-    // 4. Start HTTP server
     const server = app.listen(env.PORT, env.HOST, () => {
+      if (canStartWorkers) {
+        serverLogger.info('Redis connected successfully; initializing background workers');
+        initializeWorkers();
+      }
+      stopRecovery = startRecoveryLoop();
       serverLogger.info(
         { port: env.PORT, host: env.HOST, env: env.NODE_ENV },
         `🚀 AiBus Backend running at http://${env.HOST}:${env.PORT}`
       );
+    });
+
+    server.on('error', async (err: NodeJS.ErrnoException) => {
+      serverLogger.fatal({ err, port: env.PORT }, 'HTTP server failed to bind; shutting down');
+      await shutdownQueues().catch(() => {});
+      await disconnectRedis().catch(() => {});
+      await disconnectDatabase().catch(() => {});
+      process.exit(1);
     });
 
     // 5. Graceful shutdown handler
@@ -95,7 +106,7 @@ async function bootstrap() {
     const gracefulShutdown = async (signal: string) => {
       if (isShuttingDown) return;
       isShuttingDown = true;
-      stopRecovery();
+      stopRecovery?.();
 
       serverLogger.info({ signal }, 'Graceful shutdown initiated...');
 
