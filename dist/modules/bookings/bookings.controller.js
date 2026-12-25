@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BookingsController = void 0;
+const env_1 = require("../../config/env");
+const errors_1 = require("../../shared/errors");
 const bookings_service_1 = require("./bookings.service");
 const response_1 = require("../../shared/utils/response");
 const bookingEvents_1 = require("./bookingEvents");
@@ -24,6 +26,10 @@ class BookingsController {
         try {
             const userId = req.user?.sub;
             const agentId = req.agentId;
+            const expected = req.get('X-Cashfree-Environment');
+            const actual = env_1.env.CASHFREE_URL === 'https://api.cashfree.com' ? 'production' : 'sandbox';
+            if (expected && expected !== actual)
+                throw new errors_1.ConflictError('Payment environment mismatch. Use the sandbox server for test builds or install the store release.');
             const session = await this.bookingsService.createCheckoutSession(req.body, userId, agentId);
             response_1.ApiResponse.created(res, session, 'Checkout session created successfully');
         }

@@ -85,7 +85,10 @@ export class PaymentsController {
       const merchantTxnId = String(req.params.merchantTxnId || '');
       const nonce = randomBytes(18).toString('base64');
       const checkoutHtml = await this.paymentsService.generateCheckoutHtml(merchantTxnId, nonce);
-      res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}' https://sdk.cashfree.com; frame-src https://*.cashfree.com; connect-src https://*.cashfree.com; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`);
+      res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'none'; script-src 'nonce-${nonce}' https://sdk.cashfree.com https://*.cashfree.com; frame-src https://*.cashfree.com https://sdk.cashfree.com; connect-src https://*.cashfree.com https://sdk.cashfree.com; img-src 'self' https://*.cashfree.com data: blob:; font-src 'self' https://*.cashfree.com data:; style-src 'unsafe-inline' https://*.cashfree.com; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'`
+      );
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

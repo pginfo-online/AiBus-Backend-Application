@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { GdsAdapter } from '../../providers/gds/gdsAdapter';
 import { CitiesService } from '../cities/cities.service';
 import { SeatsService } from '../seats/seats.service';
-import { getRedisClient } from '../../infrastructure/redis';
+import { getRedisClient, isRedisAvailable } from '../../infrastructure/redis';
 import { RedisPrefix } from '../../shared/constants';
 import { logger } from '../../infrastructure/logger';
 import { SearchBusesQuery } from './search.validation';
@@ -15,6 +15,25 @@ export class SearchService {
   private gdsAdapter: GdsAdapter;
   private searchLogger = logger.child({ module: 'search-service' });
   private inflightSearches = new Map<string, Promise<GdsBusSearchResult[]>>();
+  private memoryCache = new Map<string, { data: GdsBusSearchResult[]; expiresAt: number }>();
+
+  private readMemoryCache(key: string): GdsBusSearchResult[] | null {
+    const entry = this.memoryCache.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.memoryCache.delete(key);
+      return null;
+    }
+    return entry.data;
+  }
+
+  private writeMemoryCache(key: string, data: GdsBusSearchResult[], ttlMs = 25_000): void {
+    if (this.memoryCache.size >= 300) {
+      const oldestKey = this.memoryCache.keys().next().value;
+      if (oldestKey) this.memoryCache.delete(oldestKey);
+    }
+    this.memoryCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  }
 
   private constructor() {
     this.gdsAdapter = GdsAdapter.getInstance();
@@ -154,21 +173,30 @@ export class SearchService {
     let buses: GdsBusSearchResult[] = [];
     let cacheHit = false;
 
-    // 1. Try cache
-    try {
-      const redis = getRedisClient();
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        const parsed: unknown = JSON.parse(cached);
-        if (Array.isArray(parsed)) {
-          buses = parsed;
-          cacheHit = true;
-        } else {
-          this.searchLogger.warn({ cacheKey }, 'Invalid bus search cache value; refreshing from provider');
+    const memHit = this.readMemoryCache(cacheKey);
+    if (memHit) {
+      buses = memHit;
+      cacheHit = true;
+    }
+
+    // 1. Try Redis cache
+    if (!cacheHit && isRedisAvailable()) {
+      try {
+        const redis = getRedisClient();
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+          const parsed: unknown = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            buses = parsed;
+            cacheHit = true;
+            this.writeMemoryCache(cacheKey, parsed);
+          } else {
+            this.searchLogger.warn({ cacheKey }, 'Invalid bus search cache value; refreshing from provider');
+          }
         }
+      } catch (err) {
+        this.searchLogger.warn({ err }, 'Redis error reading bus search cache');
       }
-    } catch (err) {
-      this.searchLogger.warn({ err }, 'Redis error reading bus search cache');
     }
 
     // 2. Fetch from upstream GDS provider if cache miss (with request coalescing)
@@ -187,11 +215,14 @@ export class SearchService {
             query.toCityId,
             query.journeyDate
           );
-          try {
-            const redis = getRedisClient();
-            await redis.set(cacheKey, JSON.stringify(chartEnriched), 'EX', 120);
-          } catch (cacheErr) {
-            this.searchLogger.warn({ cacheErr }, 'Failed to cache bus search in Redis');
+          this.writeMemoryCache(cacheKey, chartEnriched);
+          if (isRedisAvailable()) {
+            try {
+              const redis = getRedisClient();
+              await redis.set(cacheKey, JSON.stringify(chartEnriched), 'EX', 120);
+            } catch (cacheErr) {
+              this.searchLogger.warn({ cacheErr }, 'Failed to cache bus search in Redis');
+            }
           }
           return chartEnriched;
         })().finally(() => {
@@ -248,7 +279,8 @@ export class SearchService {
             if (match) return Number(match[1]) * 60 + Number(match[2] || 0);
             return Number.MAX_SAFE_INTEGER;
           };
-          filtered.sort((a, b) => toMinutes(a) - toMinutes(b));
+          const minutes = new Map(filtered.map(bus => [bus, toMinutes(bus)]));
+          filtered.sort((a, b) => minutes.get(a)! - minutes.get(b)!);
           break;
         }
       }
@@ -305,60 +337,79 @@ export class SearchService {
     const cacheKey = `${RedisPrefix.CACHE_SEARCH}gds:${hash}`;
 
     let buses: GdsBusSearchResult[] = [];
-
-    // 1. Try cache
-    try {
-      const redis = getRedisClient();
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        const parsed: unknown = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          buses = parsed;
-        }
-      }
-    } catch (err) {
-      this.searchLogger.warn({ err }, 'Redis error reading single bus search cache');
+    const memHit = this.readMemoryCache(cacheKey);
+    if (memHit && memHit.length > 0) {
+      buses = memHit;
     }
 
-    // 2. Fetch from upstream GDS provider if cache miss
-    if (buses.length === 0) {
+    // 1. Try Redis cache
+    if (!buses.length && isRedisAvailable()) {
       try {
-        const rawBuses = await this.gdsAdapter.searchBus({
-          busId: query.busId,
-          fromCityId: query.fromCityId,
-          toCityId: query.toCityId,
-          journeyDate: query.journeyDate,
-        });
-
-        buses = await this.enrichBusesFromChart(
-          rawBuses,
-          query.fromCityId,
-          query.toCityId,
-          query.journeyDate
-        );
-
-        if (Array.isArray(buses) && buses.length > 0) {
-          try {
-            const redis = getRedisClient();
-            await redis.set(cacheKey, JSON.stringify(buses), 'EX', 120);
-          } catch (cacheErr) {
-            this.searchLogger.warn({ cacheErr }, 'Failed to cache single bus search in Redis');
+        const redis = getRedisClient();
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+          const parsed: unknown = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            buses = parsed;
+            this.writeMemoryCache(cacheKey, parsed);
           }
         }
-      } catch (err: any) {
-        this.searchLogger.warn({ err: err.message, query }, 'GDS SearchBus failed, trying full search fallback');
-        const fullSearch = await this.searchBuses({
-          fromCityId: query.fromCityId,
-          toCityId: query.toCityId,
-          journeyDate: query.journeyDate,
-        });
-        const match = fullSearch.results.find(
-          (b) => b.RouteBusId === query.busId || String(b.TripId) === String(query.busId)
-        );
-        if (match) {
-          buses = [match];
-        }
+      } catch (err) {
+        this.searchLogger.warn({ err }, 'Redis error reading single bus search cache');
       }
+    }
+
+    // Single-service requests can spike together when a popular itinerary is opened.
+    if (!buses.length) {
+      let pending = this.inflightSearches.get(cacheKey);
+      if (!pending) {
+        pending = (async () => {
+          let buses: GdsBusSearchResult[] = [];
+          try {
+            const rawBuses = await this.gdsAdapter.searchBus({
+              busId: query.busId,
+              fromCityId: query.fromCityId,
+              toCityId: query.toCityId,
+              journeyDate: query.journeyDate,
+            });
+
+            buses = await this.enrichBusesFromChart(
+              rawBuses,
+              query.fromCityId,
+              query.toCityId,
+              query.journeyDate
+            );
+
+            if (Array.isArray(buses) && buses.length > 0) {
+              this.writeMemoryCache(cacheKey, buses);
+              if (isRedisAvailable()) {
+                try {
+                  const redis = getRedisClient();
+                  await redis.set(cacheKey, JSON.stringify(buses), 'EX', 120);
+                } catch (cacheErr) {
+                  this.searchLogger.warn({ cacheErr }, 'Failed to cache single bus search in Redis');
+                }
+              }
+            }
+          } catch (err: any) {
+            this.searchLogger.warn({ err: err.message, query }, 'GDS SearchBus failed, trying full search fallback');
+            const fullSearch = await this.searchBuses({
+              fromCityId: query.fromCityId,
+              toCityId: query.toCityId,
+              journeyDate: query.journeyDate,
+            });
+            const match = fullSearch.results.find(
+              (b) => b.RouteBusId === query.busId || String(b.TripId) === String(query.busId)
+            );
+            if (match) {
+              buses = [match];
+            }
+          }
+          return buses;
+        })().finally(() => this.inflightSearches.delete(cacheKey));
+        this.inflightSearches.set(cacheKey, pending);
+      }
+      buses = await pending;
     }
 
     const { fromCityName, toCityName } = await this.resolveCityNames(query.fromCityId, query.toCityId);

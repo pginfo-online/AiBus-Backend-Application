@@ -87,11 +87,11 @@ export declare const createCheckoutSessionSchema: z.ZodObject<{
         AUTO: "AUTO";
     }>>>;
     paymentMode: z.ZodOptional<z.ZodEnum<{
-        ALL: "ALL";
-        WALLET: "WALLET";
         UPI: "UPI";
         CARD: "CARD";
         NETBANKING: "NETBANKING";
+        WALLET: "WALLET";
+        ALL: "ALL";
     }>>;
     redirectUrl: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;

@@ -23,11 +23,6 @@ export declare class AgentManagementService {
     }>;
     listAgents(query: ListAgentsQuery): Promise<{
         agents: ({
-            _count: {
-                bookings: number;
-                kycDocuments: number;
-                staff: number;
-            };
             wallet: {
                 cashBalance: import("@prisma/client/runtime/library").Decimal;
                 creditLimit: import("@prisma/client/runtime/library").Decimal;
@@ -36,6 +31,11 @@ export declare class AgentManagementService {
                 totalSpent: import("@prisma/client/runtime/library").Decimal;
                 totalCommission: import("@prisma/client/runtime/library").Decimal;
             } | null;
+            _count: {
+                bookings: number;
+                kycDocuments: number;
+                staff: number;
+            };
         } & {
             phone: string;
             email: string;
@@ -101,21 +101,6 @@ export declare class AgentManagementService {
         suspendedReason: string | null;
     }>;
     getAgentDetails(agentId: string): Promise<{
-        _count: {
-            bookings: number;
-        };
-        kycDocuments: {
-            id: string;
-            createdAt: Date;
-            agentId: string;
-            docType: import("@prisma/client").$Enums.AgentKycDocType;
-            fileUrl: string;
-            storageKey: string;
-            verifiedAt: Date | null;
-            verifiedBy: string | null;
-            rejectedAt: Date | null;
-            rejectReason: string | null;
-        }[];
         wallet: {
             version: number;
             id: string;
@@ -134,6 +119,21 @@ export declare class AgentManagementService {
             totalCommission: import("@prisma/client/runtime/library").Decimal;
             totalRefunds: import("@prisma/client/runtime/library").Decimal;
         } | null;
+        _count: {
+            bookings: number;
+        };
+        kycDocuments: {
+            id: string;
+            createdAt: Date;
+            agentId: string;
+            docType: import("@prisma/client").$Enums.AgentKycDocType;
+            fileUrl: string;
+            storageKey: string;
+            verifiedAt: Date | null;
+            verifiedBy: string | null;
+            rejectedAt: Date | null;
+            rejectReason: string | null;
+        }[];
         staff: ({
             user: {
                 phone: string | null;
@@ -268,17 +268,17 @@ export declare class AgentManagementService {
             };
         } & {
             status: import("@prisma/client").$Enums.TopupStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: import("@prisma/client/runtime/library").Decimal;
+            gateway: string;
+            gatewayPaymentId: string | null;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: import("@prisma/client/runtime/library").Decimal;
-            gatewayPaymentId: string | null;
             completedAt: Date | null;
             agentId: string;
             idempotencyKey: string | null;
-            gateway: string;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         })[];
         pagination: import("../admin.utils").PaginationMeta;

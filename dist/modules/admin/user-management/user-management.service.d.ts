@@ -145,21 +145,21 @@ export declare class UserManagementService {
             } | null;
             payments: {
                 userId: string | null;
-                attempts: number;
                 status: import("@prisma/client").$Enums.PaymentStatus;
+                merchantTxnId: string;
+                gatewayOrderId: string | null;
+                amount: Prisma.Decimal;
+                currency: string;
+                gateway: string;
+                gatewayPaymentId: string | null;
+                paymentMethod: string | null;
+                attempts: number;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
-                merchantTxnId: string;
-                amount: Prisma.Decimal;
-                gatewayPaymentId: string | null;
                 nextCheckAt: Date;
                 idempotencyKey: string | null;
                 bookingId: string;
-                currency: string;
-                gateway: string;
-                paymentMethod: string | null;
-                gatewayOrderId: string | null;
                 webhookVerified: boolean;
             }[];
             passengers: {
@@ -230,21 +230,21 @@ export declare class UserManagementService {
     getUserPayments(userId: string, page?: number, limit?: number): Promise<{
         payments: {
             userId: string | null;
-            attempts: number;
             status: import("@prisma/client").$Enums.PaymentStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: Prisma.Decimal;
+            currency: string;
+            gateway: string;
+            gatewayPaymentId: string | null;
+            paymentMethod: string | null;
+            attempts: number;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: Prisma.Decimal;
-            gatewayPaymentId: string | null;
             nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            currency: string;
-            gateway: string;
-            paymentMethod: string | null;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         }[];
         pagination: import("../admin.utils").PaginationMeta;
@@ -256,9 +256,9 @@ export declare class UserManagementService {
         transactions: {
             type: import("@prisma/client").$Enums.WalletTransactionType;
             userId: string;
+            amount: Prisma.Decimal;
             id: string;
             createdAt: Date;
-            amount: Prisma.Decimal;
             idempotencyKey: string | null;
             balanceAfter: Prisma.Decimal;
             referenceType: string;

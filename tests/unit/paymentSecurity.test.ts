@@ -66,6 +66,26 @@ describe("Cashfree webhook contract", () => {
       }),
     ).toBe(false);
   });
+  it("preserves all digits and deduplicates numeric and string IDs across webhook versions", () => {
+    const exact = "1489883769342466560";
+    const numeric = raw.replace("12345", exact);
+    const quoted = raw.replace("12345", JSON.stringify(exact));
+    const expected = {eventId: "cashfree-success-" + exact, gatewayPaymentId: exact};
+    expect(adapter.parseWebhookPayload(numeric)).toMatchObject(expected);
+    expect(adapter.parseWebhookPayload(quoted)).toMatchObject(expected);
+    expect(adapter.parseWebhookPayload(raw.replace("12345", "1489883769342466561")).eventId)
+      .not.toBe(expected.eventId);
+  });
+
+  it("only exempts valid, signed deliveries from client rate limiting", async () => {
+    const { signedCashfreeDelivery } = await import("../../src/app/middleware/rateLimiter");
+    const path = "/v1/payments/webhook/cashfree";
+    expect(signedCashfreeDelivery("POST", path, raw, headers)).toBe(true);
+    expect(signedCashfreeDelivery("POST", path + "/", raw, headers)).toBe(true);
+    expect(signedCashfreeDelivery("POST", path, raw + " ", headers)).toBe(false);
+    expect(signedCashfreeDelivery("POST", "/v1/payments/verify", raw, headers)).toBe(false);
+    expect(signedCashfreeDelivery("GET", path, raw, headers)).toBe(false);
+  });
   it("binds replay identity to the signed payment ID", () => {
     expect(adapter.parseWebhookPayload(raw)).toMatchObject({
       ...identity,
@@ -81,6 +101,12 @@ describe("Cashfree webhook contract", () => {
 });
 
 describe("Cashfree reconciliation", () => {
+  it("rejects a paid order bound to another booking", async () => {
+    const request = mock(order, [payment]);
+    await expect(adapter.verifyPayment({ ...identity, bookingId: "other" }))
+      .rejects.toThrow("Order binding mismatch");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it("rejects substituted order IDs before contacting Cashfree", async () => {
     const request = mock();
     await expect(

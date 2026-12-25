@@ -34,6 +34,7 @@ export interface PaymentIntentResult {
 }
 
 export interface VerifyPaymentParams {
+  bookingId?: string;
   merchantTxnId: string;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;

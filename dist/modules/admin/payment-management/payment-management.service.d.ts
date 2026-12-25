@@ -24,21 +24,21 @@ export declare class PaymentManagementService {
             };
         } & {
             userId: string | null;
-            attempts: number;
             status: import("@prisma/client").$Enums.PaymentStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: Prisma.Decimal;
+            currency: string;
+            gateway: string;
+            gatewayPaymentId: string | null;
+            paymentMethod: string | null;
+            attempts: number;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: Prisma.Decimal;
-            gatewayPaymentId: string | null;
             nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            currency: string;
-            gateway: string;
-            paymentMethod: string | null;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         })[];
         pagination: import("../admin.utils").PaginationMeta;
@@ -86,10 +86,11 @@ export declare class PaymentManagementService {
             refunds: {
                 userId: string | null;
                 status: import("@prisma/client").$Enums.RefundStatus;
+                amount: Prisma.Decimal;
+                gatewayRefundId: string | null;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
-                amount: Prisma.Decimal;
                 completedAt: Date | null;
                 idempotencyKey: string | null;
                 bookingId: string;
@@ -97,7 +98,6 @@ export declare class PaymentManagementService {
                 paymentId: string | null;
                 cancellationId: string | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
-                gatewayRefundId: string | null;
                 providerRefundRef: string | null;
                 retryCount: number;
             }[];
@@ -163,21 +163,21 @@ export declare class PaymentManagementService {
         };
     } & {
         userId: string | null;
-        attempts: number;
         status: import("@prisma/client").$Enums.PaymentStatus;
+        merchantTxnId: string;
+        gatewayOrderId: string | null;
+        amount: Prisma.Decimal;
+        currency: string;
+        gateway: string;
+        gatewayPaymentId: string | null;
+        paymentMethod: string | null;
+        attempts: number;
         id: string;
         createdAt: Date;
         updatedAt: Date;
-        merchantTxnId: string;
-        amount: Prisma.Decimal;
-        gatewayPaymentId: string | null;
         nextCheckAt: Date;
         idempotencyKey: string | null;
         bookingId: string;
-        currency: string;
-        gateway: string;
-        paymentMethod: string | null;
-        gatewayOrderId: string | null;
         webhookVerified: boolean;
     }>;
     /**

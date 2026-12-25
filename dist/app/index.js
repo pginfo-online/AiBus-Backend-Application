@@ -57,7 +57,7 @@ function createApp() {
         },
         credentials: true,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key', 'access-token'],
+        allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key', 'access-token', 'X-Cashfree-Environment'],
     }));
     // 5. Parameter pollution protection
     app.use((0, hpp_1.default)());
@@ -67,7 +67,7 @@ function createApp() {
     app.use(express_1.default.json({
         limit: env_1.env.REQUEST_BODY_LIMIT,
         verify: (req, _res, buf) => {
-            if (req.url?.split('?')[0].endsWith('/payments/webhook/cashfree'))
+            if (/\/payments\/webhook\/cashfree\/?$/i.test(req.url?.split('?')[0]))
                 req.rawBody = buf.toString('utf8');
         },
     }));

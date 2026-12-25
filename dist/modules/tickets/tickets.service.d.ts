@@ -35,10 +35,10 @@ export declare class TicketsService {
             } | null;
             payments: {
                 status: import("@prisma/client").$Enums.PaymentStatus;
-                id: string;
                 merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
+                id: string;
             }[];
             cancellations: {
                 status: import("@prisma/client").$Enums.CancellationStatus;
@@ -51,8 +51,8 @@ export declare class TicketsService {
             }[];
             refunds: {
                 status: import("@prisma/client").$Enums.RefundStatus;
-                id: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
+                id: string;
                 completedAt: Date | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
@@ -149,10 +149,10 @@ export declare class TicketsService {
             } | null;
             payments: {
                 status: import("@prisma/client").$Enums.PaymentStatus;
-                id: string;
                 merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
+                id: string;
             }[];
             cancellations: {
                 status: import("@prisma/client").$Enums.CancellationStatus;
@@ -165,8 +165,8 @@ export declare class TicketsService {
             }[];
             refunds: {
                 status: import("@prisma/client").$Enums.RefundStatus;
-                id: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
+                id: string;
                 completedAt: Date | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
             }[];

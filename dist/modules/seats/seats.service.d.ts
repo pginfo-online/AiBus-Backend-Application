@@ -4,8 +4,11 @@ export declare class SeatsService {
     private gdsAdapter;
     private seatsLogger;
     private inflight;
+    private memoryCache;
     private constructor();
     static getInstance(): SeatsService;
+    private readMemoryCache;
+    private writeMemoryCache;
     getSeatChart(busId: number, params?: {
         fromCityId?: number;
         toCityId?: number;

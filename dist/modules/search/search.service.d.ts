@@ -5,6 +5,9 @@ export declare class SearchService {
     private gdsAdapter;
     private searchLogger;
     private inflightSearches;
+    private memoryCache;
+    private readMemoryCache;
+    private writeMemoryCache;
     private constructor();
     static getInstance(): SearchService;
     private resolveCityNames;

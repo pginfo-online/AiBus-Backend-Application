@@ -25,17 +25,18 @@ class CitiesService {
     }
     async loadCities() {
         const cacheKey = `${constants_1.RedisPrefix.CACHE_CITIES}gds:v2`;
-        const redis = (0, redis_1.getRedisClient)();
-        try {
-            const cached = await redis.get(cacheKey);
-            if (cached) {
-                const rows = JSON.parse(cached);
-                if (Array.isArray(rows) && rows.length)
-                    return rows;
+        if ((0, redis_1.isRedisAvailable)()) {
+            try {
+                const cached = await (0, redis_1.getRedisClient)().get(cacheKey);
+                if (cached) {
+                    const rows = JSON.parse(cached);
+                    if (Array.isArray(rows) && rows.length)
+                        return rows;
+                }
             }
-        }
-        catch (err) {
-            this.citiesLogger.warn({ err }, 'Redis city cache read failed');
+            catch (err) {
+                this.citiesLogger.warn({ err }, 'Redis city cache read failed');
+            }
         }
         try {
             const cities = await this.gdsAdapter.getCities();
@@ -47,11 +48,13 @@ class CitiesService {
                 seen.add(key);
                 return [{ id: String(CityId), providerCityId: CityId, name: CityName, City: CityName, CityId, State }];
             });
-            try {
-                await redis.set(cacheKey, JSON.stringify(rows), 'EX', 86400);
-            }
-            catch (err) {
-                this.citiesLogger.warn({ err }, 'Redis city cache write failed');
+            if ((0, redis_1.isRedisAvailable)()) {
+                try {
+                    await (0, redis_1.getRedisClient)().set(cacheKey, JSON.stringify(rows), 'EX', 86400);
+                }
+                catch (err) {
+                    this.citiesLogger.warn({ err }, 'Redis city cache write failed');
+                }
             }
             return rows;
         }
@@ -70,16 +73,31 @@ class CitiesService {
         }
     }
     async getCities(query, limit, popular) {
-        if (!this.cityCache || this.cityCache.expiresAt <= Date.now()) {
+        const now = Date.now();
+        if (!this.cityCache) {
             this.loadingCities ??= this.loadCities().then((rows) => {
                 const byId = new Map();
                 for (const row of rows)
                     if (!byId.has(row.CityId))
                         byId.set(row.CityId, row);
-                this.cityCache = { rows, byId, index: new cityIndex_1.CityIndex(rows), expiresAt: Date.now() + 60_000 };
+                this.cityCache = { rows, byId, index: new cityIndex_1.CityIndex(rows), expiresAt: Date.now() + 30 * 60_000 };
                 return rows;
             }).finally(() => { this.loadingCities = undefined; });
             await this.loadingCities;
+        }
+        else if (this.cityCache.expiresAt <= now && !this.loadingCities) {
+            // Stale-while-revalidate refresh so 29k-city parsing never blocks active search requests.
+            this.loadingCities = this.loadCities()
+                .then((rows) => {
+                const byId = new Map();
+                for (const row of rows)
+                    if (!byId.has(row.CityId))
+                        byId.set(row.CityId, row);
+                this.cityCache = { rows, byId, index: new cityIndex_1.CityIndex(rows), expiresAt: Date.now() + 30 * 60_000 };
+                return rows;
+            })
+                .catch(() => this.cityCache?.rows ?? [])
+                .finally(() => { this.loadingCities = undefined; });
         }
         return this.cityCache.index.search(query, limit, popular);
     }

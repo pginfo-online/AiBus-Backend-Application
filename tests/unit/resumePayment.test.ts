@@ -29,6 +29,7 @@ const request = { bookingId: "booking", gateway: "CASHFREE" as const };
 const identity = { merchantTxnId: "transaction", gatewayOrderId: "order_test" };
 const pending = {
   ...identity,
+  amount: 210,
   gateway: "CASHFREE",
   createdAt: new Date(),
   metadata: { sdkPayload: { order_id: "order_test" } },
@@ -62,10 +63,25 @@ describe("resume an existing Cashfree order", () => {
     });
     expect(createPaymentIntent).not.toHaveBeenCalled();
   });
+  it("does not replace an old order until the gateway confirms its status", async () => {
+    db.payment.findFirst.mockResolvedValue({ ...pending, createdAt: new Date(0) });
+    await expect(service.createPaymentIntent(request, "owner")).rejects.toThrow(/reconciliation/);
+    expect(createPaymentIntent).not.toHaveBeenCalled();
+  });
+  it("retries ambiguous order creation with the same merchant ID", async () => {
+    db.payment.findFirst.mockResolvedValue(null);
+    createPaymentIntent.mockRejectedValue(new Error("timeout"));
+    for (let i = 0; i < 2; i++)
+      await expect(service.createPaymentIntent(request, "owner")).rejects.toThrow("timeout");
+    const ids = createPaymentIntent.mock.calls.map(([params]) => params.merchantTxnId);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[0]).toEqual(ids[1]);
+  });
   it.each([
     null,
     { ...pending, gatewayOrderId: "different" },
     { ...pending, merchantTxnId: "different" },
+    { ...pending, amount: 200 },
     { ...pending, createdAt: new Date(0) },
   ])("rejects missing, changed or expired orders", async (value) => {
     db.payment.findFirst.mockResolvedValue(value);

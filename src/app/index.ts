@@ -58,7 +58,7 @@ export function createApp(): Express {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key', 'access-token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key', 'access-token', 'X-Cashfree-Environment'],
     })
   );
 
@@ -73,7 +73,7 @@ export function createApp(): Express {
     express.json({
       limit: env.REQUEST_BODY_LIMIT,
       verify: (req: any, _res, buf) => {
-        if (req.url?.split('?')[0].endsWith('/payments/webhook/cashfree')) req.rawBody = buf.toString('utf8');
+        if (/\/payments\/webhook\/cashfree\/?$/i.test(req.url?.split('?')[0])) req.rawBody = buf.toString('utf8');
       },
     })
   );

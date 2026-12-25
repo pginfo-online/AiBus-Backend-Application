@@ -20,6 +20,7 @@ import { BookingStatus, HoldStatus, TicketStatus, AgentStatus } from '@prisma/cl
 import { resolveCommission } from '../../infrastructure/commission';
 import { CouponsService } from '../coupons/coupons.service';
 import { emitBookingStatus } from './bookingEvents';
+import { releaseCutoffCheckout } from './expireCheckout';
 
 export class BookingsService {
   private static instance: BookingsService;
@@ -280,6 +281,9 @@ export class BookingsService {
 
       if (walletAmount > 0 && userId) {
         const customer = await tx.user.update({ where: { id: userId }, data: { walletBalance: { decrement: walletAmount } } });
+        if (Number(customer.walletBalance) < 0) {
+          throw new ConflictError('Insufficient wallet balance');
+        }
         await tx.walletTransaction.create({ data: { userId, type: 'DEBIT', amount: walletAmount, balanceAfter: customer.walletBalance, referenceType: 'BOOKING', referenceId: createdBooking.id, description: `Wallet payment for ${createdBooking.bookingNumber}` } });
         if (walletAmount === effectivePayableFare) {
           const walletPayment = await tx.payment.create({ data: { bookingId: createdBooking.id, userId, merchantTxnId: `WALLET-${createdBooking.id}`, amount: walletAmount, gateway: 'WALLET', status: 'SUCCESS', paymentMethod: 'WALLET' } });
@@ -351,21 +355,41 @@ export class BookingsService {
     const booking = await this.createBooking(input, userId, explicitAgentId);
 
     if (Number(booking.totalFare) === Number(booking.walletAmount)) {
-      const confirmed = await this.confirmBooking(booking.id);
-      return { booking: confirmed, paymentIntent: null, confirmed: confirmed.status === BookingStatus.CONFIRMED };
+      try {
+        const confirmed = await this.confirmBooking(booking.id);
+        return { booking: confirmed, paymentIntent: null, confirmed: confirmed.status === BookingStatus.CONFIRMED };
+      } catch (err) {
+        this.bookingLogger.warn(
+          { err: err instanceof Error ? err.message : err, bookingId: booking.id },
+          'Synchronous 100% wallet confirmation deferred to reconciliation',
+        );
+        const latest = await this.getBooking(booking.id, userId);
+        return { booking: latest, paymentIntent: null, confirmed: latest.status === BookingStatus.CONFIRMED };
+      }
     }
     // 2. Generate payment intent via PaymentsService
     const { PaymentsService } = await import('../payments/payments.service');
     const paymentsService = PaymentsService.getInstance();
-    const paymentIntent = await paymentsService.createPaymentIntent(
-      {
-        bookingId: booking.id,
-        gateway: input.gateway || 'CASHFREE',
-        paymentMode: input.paymentMode,
-        redirectUrl: input.redirectUrl,
-      },
-      userId
-    );
+    let paymentIntent;
+    try {
+      paymentIntent = await paymentsService.createPaymentIntent(
+        {
+          bookingId: booking.id,
+          gateway: input.gateway || 'CASHFREE',
+          paymentMode: input.paymentMode,
+          redirectUrl: input.redirectUrl,
+        },
+        userId
+      );
+    } catch (err) {
+      if (
+        err instanceof ValidationError &&
+        /hold.*expir|expiring in less than|active seat hold/i.test(err.message)
+      ) {
+        await releaseCutoffCheckout(booking.id).catch(() => {});
+      }
+      throw err;
+    }
 
     return {
       booking: await this.getBooking(booking.id, userId),
@@ -615,6 +639,23 @@ export class BookingsService {
       include: {
         seats: true,
         passengers: true,
+        payments: {
+          select: {
+            id: true,
+            merchantTxnId: true,
+            gateway: true,
+            gatewayOrderId: true,
+            gatewayPaymentId: true,
+            paymentMethod: true,
+            amount: true,
+            status: true,
+            webhookVerified: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
         ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
         cancellations: { select: { id: true, status: true, seatNos: true, refundAmount: true, chargeAmt: true, createdAt: true } },
         refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } },

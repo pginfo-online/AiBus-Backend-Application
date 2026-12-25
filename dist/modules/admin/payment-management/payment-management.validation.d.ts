@@ -28,8 +28,8 @@ export declare const listPaymentsQuerySchema: z.ZodObject<{
     endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         status: "status";
-        createdAt: "createdAt";
         amount: "amount";
+        createdAt: "createdAt";
     }>>>;
     sortOrder: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         asc: "asc";

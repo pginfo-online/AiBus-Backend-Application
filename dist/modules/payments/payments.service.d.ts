@@ -120,10 +120,11 @@ export declare class PaymentsService {
             refunds: {
                 userId: string | null;
                 status: import("@prisma/client").$Enums.RefundStatus;
+                amount: import("@prisma/client/runtime/library").Decimal;
+                gatewayRefundId: string | null;
                 id: string;
                 createdAt: Date;
                 updatedAt: Date;
-                amount: import("@prisma/client/runtime/library").Decimal;
                 completedAt: Date | null;
                 idempotencyKey: string | null;
                 bookingId: string;
@@ -131,7 +132,6 @@ export declare class PaymentsService {
                 paymentId: string | null;
                 cancellationId: string | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
-                gatewayRefundId: string | null;
                 providerRefundRef: string | null;
                 retryCount: number;
             }[];
@@ -371,21 +371,21 @@ export declare class PaymentsService {
         payment: {
             metadata: import("@prisma/client/runtime/library").JsonValue | null;
             userId: string | null;
-            attempts: number;
             status: import("@prisma/client").$Enums.PaymentStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: import("@prisma/client/runtime/library").Decimal;
+            currency: string;
+            gateway: string;
+            gatewayPaymentId: string | null;
+            paymentMethod: string | null;
+            attempts: number;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: import("@prisma/client/runtime/library").Decimal;
-            gatewayPaymentId: string | null;
             nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            currency: string;
-            gateway: string;
-            paymentMethod: string | null;
-            gatewayOrderId: string | null;
             gatewaySignature: string | null;
             webhookVerified: boolean;
         };

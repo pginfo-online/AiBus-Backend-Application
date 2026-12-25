@@ -118,21 +118,22 @@ class PaymentsService {
             }
         }
         const amount = Math.round((Number(booking.totalFare) - Number(booking.walletAmount)) * 100) / 100;
-        // Idempotency: return existing PENDING payment if matching gateway and not expired (< 14 mins)
+        // A local timer cannot prove that a previously issued order is unpayable.
         const existingPayment = await prisma.payment.findFirst({
             where: { bookingId: booking.id, status: client_1.PaymentStatus.PENDING },
             orderBy: { createdAt: "desc" },
         });
-        const isExistingExpired = existingPayment &&
-            Date.now() - new Date(existingPayment.createdAt).getTime() >
-                14 * 60 * 1000;
-        if (resume && (booking.status !== client_1.BookingStatus.PAYMENT_PENDING || !existingPayment || isExistingExpired ||
+        const reusable = existingPayment &&
+            Number(existingPayment.amount) === amount &&
+            Date.now() - existingPayment.createdAt.getTime() < 14 * 60_000;
+        if (resume && (!reusable ||
+            booking.status !== client_1.BookingStatus.PAYMENT_PENDING || !existingPayment ||
             existingPayment.gateway !== "CASHFREE" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
             existingPayment.gatewayOrderId !== resume.gatewayOrderId)) {
             throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
         }
         if (existingPayment &&
-            !isExistingExpired &&
+            reusable &&
             existingPayment.gateway === "CASHFREE") {
             const meta = existingPayment.metadata || {};
             return {
@@ -149,20 +150,16 @@ class PaymentsService {
                 sdkPayload: meta.sdkPayload,
             };
         }
-        // If an existing pending payment has expired, mark it FAILED to allow fresh order generation
-        if (existingPayment && isExistingExpired) {
-            await prisma.payment.updateMany({
-                where: { id: existingPayment.id, status: client_1.PaymentStatus.PENDING },
-                data: { status: client_1.PaymentStatus.FAILED },
-            });
-        }
-        if (existingPayment && !isExistingExpired)
+        if (existingPayment)
             throw new errors_1.ConflictError("Previous payment requires reconciliation");
         // Create the Cashfree order
         const orchestrator = payments_1.PaymentOrchestrator.getInstance();
         const intentResult = await orchestrator.createPaymentIntent({
             bookingId: booking.id,
             bookingNumber: booking.bookingNumber,
+            // The version advances atomically with persistence. A lost HTTP response or
+            // rolled back DB write must replay the same gateway mutation.
+            merchantTxnId: (0, uuid_1.v5)(`aibus:checkout:${booking.id}:${booking.version}`, uuid_1.v5.URL),
             amount,
             currency: "INR",
             customerName: booking.contactName,
@@ -263,6 +260,7 @@ class PaymentsService {
             let verified;
             try {
                 verified = await payments_1.PaymentOrchestrator.getInstance().verifyPayment("CASHFREE", {
+                    bookingId: payment.bookingId,
                     merchantTxnId: payment.merchantTxnId,
                     gatewayOrderId: payment.gatewayOrderId ?? undefined,
                     gatewayPaymentId: input.gatewayPaymentId ||
@@ -476,6 +474,52 @@ class PaymentsService {
             throw new errors_1.AuthorizationError("Invalid Cashfree webhook signature");
         }
         const event = cashfreeAdapter.parseWebhookPayload(rawBody);
+        if (event.eventType === "REFUND_STATUS_WEBHOOK" && event.gatewayOrderId && event.eventId) {
+            await prisma.webhookEvent.createMany({
+                data: [
+                    {
+                        eventId: event.eventId,
+                        gateway: "CASHFREE",
+                        eventType: event.eventType,
+                        verified: true,
+                        payload: {
+                            orderId: event.gatewayOrderId,
+                            paymentId: event.gatewayPaymentId,
+                            status: event.status,
+                            amount: event.amount,
+                        },
+                    },
+                ],
+                skipDuplicates: true,
+            });
+            const refundReceipt = await prisma.webhookEvent.findUniqueOrThrow({
+                where: { eventId: event.eventId },
+            });
+            if (refundReceipt.processed)
+                return { status: "OK" };
+            const refundPayment = await prisma.payment.findFirst({
+                where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
+            });
+            if (refundPayment) {
+                const { processRefund } = await Promise.resolve().then(() => __importStar(require("../../jobs")));
+                const pendingRefunds = await prisma.refund.findMany({
+                    where: {
+                        paymentId: refundPayment.id,
+                        destination: "ORIGINAL_PAYMENT_METHOD",
+                        status: { in: ["PENDING", "PROCESSING", "FAILED"] },
+                    },
+                    select: { id: true },
+                });
+                for (const r of pendingRefunds) {
+                    await processRefund({ refundId: r.id }).catch(() => { });
+                }
+            }
+            await prisma.webhookEvent.update({
+                where: { id: refundReceipt.id },
+                data: { processed: true, processedAt: new Date() },
+            });
+            return { status: "OK" };
+        }
         if (!event.gatewayOrderId || event.status !== "SUCCESS") {
             return { status: "IGNORED" };
         }
@@ -499,12 +543,19 @@ class PaymentsService {
         const receipt = await prisma.webhookEvent.findUniqueOrThrow({
             where: { eventId },
         });
+        const stored = receipt.payload;
+        if (stored?.orderId !== event.gatewayOrderId || stored.paymentId !== event.gatewayPaymentId)
+            throw new errors_1.ValidationError("Webhook receipt does not match the original order");
         if (receipt.processed)
             return { status: "OK" };
         const payment = await prisma.payment.findFirst({
             where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
         });
         if (payment) {
+            if (Math.round(Number(payment.amount) * 100) !==
+                Math.round(Number(event.amount ?? 0) * 100) ||
+                !event.gatewayPaymentId)
+                throw new errors_1.ValidationError("Webhook amount or payment identifier mismatch");
             const result = await this.verifyPayment({
                 bookingId: payment.bookingId,
                 merchantTxnId: payment.merchantTxnId,
@@ -512,6 +563,14 @@ class PaymentsService {
             }, undefined, true, { source: "webhook" });
             if (!bookingOutcome_1.settledPaymentStatuses.includes(result.payment.status))
                 throw new Error("Captured payment reconciliation is pending");
+            if (result.payment.gatewayPaymentId !== event.gatewayPaymentId)
+                throw new errors_1.ValidationError("Webhook does not match the settled payment");
+            // Client verification may already have captured this order before delivery.
+            if (!payment.webhookVerified)
+                await prisma.payment.updateMany({
+                    where: { id: payment.id, gatewayPaymentId: event.gatewayPaymentId, webhookVerified: false },
+                    data: { webhookVerified: true },
+                });
         }
         else {
             const topup = await prisma.walletTopup.findFirst({
@@ -696,28 +755,117 @@ class PaymentsService {
         const sdk = payment?.metadata?.sdkPayload;
         if (payment?.gateway !== 'CASHFREE' || payment.status !== 'PENDING' ||
             payment.booking.status !== 'PAYMENT_PENDING' || hold?.status !== 'ACTIVE' ||
-            hold.expiresAt.getTime() <= Date.now() + env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS * 1000 ||
+            hold.expiresAt.getTime() <= Date.now() ||
             !sdk?.paymentSessionId)
             throw new errors_1.NotFoundError('Checkout is unavailable');
-        const payload = JSON.stringify(sdk).replace(/</g, '\\u003c');
+        const environment = env_1.env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox";
+        if (sdk.environment !== environment || payment.gatewayOrderId !== merchantTxnId ||
+            sdk.orderId !== merchantTxnId)
+            throw new errors_1.NotFoundError("Checkout is unavailable");
+        const payload = JSON.stringify({
+            environment,
+            paymentSessionId: sdk.paymentSessionId,
+            bookingId: payment.bookingId,
+            merchantTxnId,
+            returnUrl: env_1.env.CASHFREE_RETURN_URL || "",
+        }).replace(/</g, '\\u003c');
         return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AiBus checkout</title>
-<script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script></head>
-<body><button id="pay">Continue to Cashfree</button><p role="status"></p>
+<style>
+body{font:16px/1.5 system-ui,-apple-system,sans-serif;margin:0;background:#f6f7fb;color:#20283e}
+main{max-width:26rem;margin:10vh auto;padding:24px;background:#fff;border-radius:20px;box-shadow:0 12px 32px rgba(20,24,40,.08)}
+h1{font-size:1.35rem;margin:.5rem 0}button{border:0;border-radius:14px;color:#fff;background:#d63941;
+font:inherit;font-weight:700;min-height:50px;width:100%;cursor:pointer}button:disabled{opacity:.65;cursor:not-allowed}
+.status{color:#4b5563;font-size:.95rem}.err{color:#b91c1c;font-weight:600}
+.alt{display:inline-block;margin-top:12px;color:#3b49df;font-weight:600;text-decoration:none}
+</style></head>
+<body><main><strong>AiBus</strong><h1>Pay ₹${Number(payment.amount).toFixed(2)} with Cashfree</h1>
+<p id="status" class="status" role="status">Loading Cashfree secure checkout…</p>
+<button id="pay" disabled>Continue to Cashfree</button>
+<p class="status">After payment, you will be redirected back to AiBus. If debited, check booking status before trying again.</p>
+<a id="fallback-link" class="alt" hidden>Check booking status</a></main>
 <script nonce="${nonce}">
 const session = ${payload};
+const statusEl = document.getElementById('status');
 const button = document.getElementById('pay');
-button.onclick = async () => {
+const fallbackLink = document.getElementById('fallback-link');
+let cfInstance = null;
+let launching = false;
+if (session.returnUrl) {
+  fallbackLink.href = session.returnUrl.replace('{order_id}', encodeURIComponent(session.merchantTxnId));
+  fallbackLink.hidden = false;
+}
+function getCashfreeInstance() {
+  if (cfInstance) return cfInstance;
+  if (typeof window.Cashfree !== 'function') {
+    throw new Error('Cashfree SDK did not initialize.');
+  }
+  cfInstance = window.Cashfree({ mode: session.environment });
+  return cfInstance;
+}
+async function launchCheckout(isAuto) {
+  if (launching) return;
+  launching = true;
   button.disabled = true;
+  statusEl.className = 'status';
+  statusEl.textContent = 'Opening Cashfree secure payment page…';
   try {
-    const result = await Cashfree({mode: session.environment}).checkout({paymentSessionId:session.paymentSessionId,redirectTarget:'_self'});
-    if (result?.error) throw new Error();
-  } catch {
-    document.querySelector('p').textContent = 'Unable to open checkout. Please try again.';
+    const cf = getCashfreeInstance();
+    const target = window.innerWidth < 768 ? '_modal' : '_self';
+    const result = await cf.checkout({
+      paymentSessionId: session.paymentSessionId,
+      redirectTarget: target,
+    });
+    if (result && result.redirect) {
+      statusEl.textContent = 'Redirecting to Cashfree…';
+      return;
+    }
+    if (result && result.paymentDetails) {
+      statusEl.textContent = 'Payment finished. Verifying status…';
+      if (fallbackLink.href) window.location.assign(fallbackLink.href);
+      return;
+    }
+    if (result && result.error) {
+      const msg = result.error.message || 'Cashfree checkout closed before payment completed.';
+      if (target === '_modal' && result.error.type === 'atom_load_error') {
+        const retry = await cf.checkout({
+          paymentSessionId: session.paymentSessionId,
+          redirectTarget: '_self',
+        });
+        if (retry && retry.redirect) return;
+      }
+      statusEl.className = 'status err';
+      statusEl.textContent = msg;
+    } else if (!isAuto) {
+      statusEl.textContent = 'Checkout closed. Tap Continue to Cashfree to retry.';
+    }
+  } catch (err) {
+    statusEl.className = 'status err';
+    statusEl.textContent = (err && err.message) ? err.message : 'Could not open checkout. Check your connection and tap Continue to Cashfree.';
+  } finally {
+    launching = false;
     button.disabled = false;
   }
+}
+button.onclick = () => launchCheckout(false);
+const script = document.createElement('script');
+script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+script.onload = () => {
+  button.disabled = false;
+  statusEl.textContent = 'Tap Continue to Cashfree or wait a moment…';
+  setTimeout(() => {
+    try { getCashfreeInstance(); } catch {}
+    launchCheckout(true);
+  }, 180);
 };
-button.click();
+script.onerror = () => {
+  statusEl.className = 'status err';
+  statusEl.textContent = 'Could not load Cashfree. Check your network and tap Retry.';
+  button.textContent = 'Retry Cashfree';
+  button.disabled = false;
+  button.onclick = () => location.reload();
+};
+document.head.appendChild(script);
 </script></body></html>`;
     }
 }

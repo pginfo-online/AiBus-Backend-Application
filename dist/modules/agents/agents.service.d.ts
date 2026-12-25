@@ -176,11 +176,11 @@ export declare class AgentsService {
             creditAmount: number;
             postedAt: string;
             type: import("@prisma/client").$Enums.LedgerEntryType;
+            currency: string;
             id: string;
             agentId: string | null;
             idempotencyKey: string | null;
             bookingId: string | null;
-            currency: string;
             cancellationId: string | null;
             description: string;
             batchId: string;
@@ -196,17 +196,17 @@ export declare class AgentsService {
     initiateTopup(agentId: string, input: InitiateTopupInput): Promise<{
         topup: {
             status: import("@prisma/client").$Enums.TopupStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: Prisma.Decimal;
+            gateway: string;
+            gatewayPaymentId: string | null;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: Prisma.Decimal;
-            gatewayPaymentId: string | null;
             completedAt: Date | null;
             agentId: string;
             idempotencyKey: string | null;
-            gateway: string;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         };
         isIdempotent: boolean;
@@ -218,17 +218,17 @@ export declare class AgentsService {
     } | {
         topup: {
             status: import("@prisma/client").$Enums.TopupStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: Prisma.Decimal;
+            gateway: string;
+            gatewayPaymentId: string | null;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: Prisma.Decimal;
-            gatewayPaymentId: string | null;
             completedAt: Date | null;
             agentId: string;
             idempotencyKey: string | null;
-            gateway: string;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         };
         gateway: "CASHFREE";
@@ -240,17 +240,17 @@ export declare class AgentsService {
     }>;
     confirmTopup(merchantTxnId: string, gatewayPaymentId: string | undefined, agentId: string, source?: 'webhook' | 'client' | 'recovery'): Promise<{
         status: import("@prisma/client").$Enums.TopupStatus;
+        merchantTxnId: string;
+        gatewayOrderId: string | null;
+        amount: Prisma.Decimal;
+        gateway: string;
+        gatewayPaymentId: string | null;
         id: string;
         createdAt: Date;
         updatedAt: Date;
-        merchantTxnId: string;
-        amount: Prisma.Decimal;
-        gatewayPaymentId: string | null;
         completedAt: Date | null;
         agentId: string;
         idempotencyKey: string | null;
-        gateway: string;
-        gatewayOrderId: string | null;
         webhookVerified: boolean;
     } | null>;
     getBookingHistory(agentId: string, filters: {

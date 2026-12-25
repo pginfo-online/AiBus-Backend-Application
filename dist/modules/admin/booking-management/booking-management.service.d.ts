@@ -112,21 +112,21 @@ export declare class BookingManagementService {
         } | null;
         payments: {
             userId: string | null;
-            attempts: number;
             status: import("@prisma/client").$Enums.PaymentStatus;
+            merchantTxnId: string;
+            gatewayOrderId: string | null;
+            amount: Prisma.Decimal;
+            currency: string;
+            gateway: string;
+            gatewayPaymentId: string | null;
+            paymentMethod: string | null;
+            attempts: number;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            merchantTxnId: string;
-            amount: Prisma.Decimal;
-            gatewayPaymentId: string | null;
             nextCheckAt: Date;
             idempotencyKey: string | null;
             bookingId: string;
-            currency: string;
-            gateway: string;
-            paymentMethod: string | null;
-            gatewayOrderId: string | null;
             webhookVerified: boolean;
         }[];
         cancellations: {
@@ -154,10 +154,11 @@ export declare class BookingManagementService {
         refunds: {
             userId: string | null;
             status: import("@prisma/client").$Enums.RefundStatus;
+            amount: Prisma.Decimal;
+            gatewayRefundId: string | null;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            amount: Prisma.Decimal;
             completedAt: Date | null;
             idempotencyKey: string | null;
             bookingId: string;
@@ -165,7 +166,6 @@ export declare class BookingManagementService {
             paymentId: string | null;
             cancellationId: string | null;
             destination: import("@prisma/client").$Enums.RefundDestination;
-            gatewayRefundId: string | null;
             providerRefundRef: string | null;
             retryCount: number;
         }[];
@@ -183,10 +183,10 @@ export declare class BookingManagementService {
         holds: {
             userId: string | null;
             status: import("@prisma/client").$Enums.HoldStatus;
+            expiresAt: Date;
             id: string;
             createdAt: Date;
             updatedAt: Date;
-            expiresAt: Date;
             providerName: string;
             providerHoldId: string;
             fromCityId: number;

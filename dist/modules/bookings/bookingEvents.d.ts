@@ -8,8 +8,9 @@ export interface BookingStatusEvent {
     updatedAt: string;
 }
 /**
- * Publishes a real-time booking status update to in-process SSE listeners.
- * Designed as a low-latency notification hint; clients always treat DB state as authoritative.
+ * Publishes a real-time booking status update to in-process SSE listeners and
+ * broadcasts across replicas when Redis Pub/Sub is available.
+ * Clients always treat database state as authoritative.
  */
 export declare function emitBookingStatus(event: Omit<BookingStatusEvent, 'updatedAt'> & {
     updatedAt?: string;

@@ -95,7 +95,7 @@ class UsersService {
         const prisma = (0, database_1.getPrismaClient)();
         const user = await prisma.user.findUnique({
             where: { id: userId },
-            select: { id: true, firstName: true, lastName: true, email: true, contactEmail: true, phone: true },
+            select: { id: true, firstName: true, lastName: true, email: true, contactEmail: true, phone: true, personalPhone: true },
         });
         if (!user) {
             throw new errors_1.NotFoundError("User not found");
@@ -110,7 +110,7 @@ class UsersService {
             currency: "INR",
             customerName: `${user.firstName} ${user.lastName}`.trim() || "AiBus Customer",
             customerEmail: user.contactEmail || user.email,
-            customerPhone: user.phone || "",
+            customerPhone: user.phone || user.personalPhone || "",
             isTopup: true,
             notes: {
                 purpose: "CUSTOMER_WALLET_TOPUP",
@@ -150,7 +150,10 @@ class UsersService {
         if (recovery && !verified.success)
             return;
         const creditAmount = Number(order.amount);
-        if (!verified.success || !verified.gatewayPaymentId || verified.amount !== creditAmount) {
+        if (!verified.success ||
+            !verified.gatewayPaymentId ||
+            Math.round(Number(verified.amount ?? 0) * 100) !==
+                Math.round(creditAmount * 100)) {
             throw new errors_1.ValidationError("Wallet payment is not confirmed");
         }
         const idempotencyKey = `wallet-topup:${verified.gatewayPaymentId}`;

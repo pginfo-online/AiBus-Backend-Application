@@ -11,8 +11,8 @@ export declare const listRefundsQuerySchema: z.ZodObject<{
         REVERSED: "REVERSED";
     }>>;
     destination: z.ZodOptional<z.ZodEnum<{
-        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
         WALLET: "WALLET";
+        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
     }>>;
     minAmount: z.ZodOptional<z.ZodCoercedNumber<unknown>>;
     maxAmount: z.ZodOptional<z.ZodCoercedNumber<unknown>>;
@@ -24,8 +24,8 @@ export declare const listRefundsQuerySchema: z.ZodObject<{
     endDate: z.ZodOptional<z.ZodString>;
     sortBy: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         status: "status";
-        createdAt: "createdAt";
         amount: "amount";
+        createdAt: "createdAt";
         completedAt: "completedAt";
     }>>>;
     sortOrder: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
@@ -37,8 +37,8 @@ export declare const refundStatsQuerySchema: z.ZodObject<{
     startDate: z.ZodOptional<z.ZodString>;
     endDate: z.ZodOptional<z.ZodString>;
     destination: z.ZodOptional<z.ZodEnum<{
-        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
         WALLET: "WALLET";
+        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
     }>>;
 }, z.core.$strict>;
 export declare const refundLookupQuerySchema: z.ZodObject<{
@@ -60,8 +60,8 @@ export declare const manualRefundBodySchema: z.ZodObject<{
     paymentId: z.ZodOptional<z.ZodString>;
     amount: z.ZodCoercedNumber<unknown>;
     destination: z.ZodEnum<{
-        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
         WALLET: "WALLET";
+        ORIGINAL_PAYMENT_METHOD: "ORIGINAL_PAYMENT_METHOD";
     }>;
     settlementMode: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         GATEWAY: "GATEWAY";

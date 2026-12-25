@@ -1,3 +1,5 @@
+import { env } from '../../config/env';
+import { ConflictError } from '../../shared/errors';
 import { Request, Response, NextFunction } from 'express';
 import { BookingsService } from './bookings.service';
 import { ApiResponse } from '../../shared/utils/response';
@@ -25,6 +27,10 @@ export class BookingsController {
     try {
       const userId = (req as any).user?.sub;
       const agentId = (req as any).agentId;
+      const expected = req.get('X-Cashfree-Environment');
+      const actual = env.CASHFREE_URL === 'https://api.cashfree.com' ? 'production' : 'sandbox';
+      if (expected && expected !== actual)
+        throw new ConflictError('Payment environment mismatch. Use the sandbox server for test builds or install the store release.');
       const session = await this.bookingsService.createCheckoutSession(req.body, userId, agentId);
       ApiResponse.created(res, session, 'Checkout session created successfully');
     } catch (error) {

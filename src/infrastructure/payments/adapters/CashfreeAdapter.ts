@@ -1,6 +1,16 @@
 import { ProviderError, ValidationError } from "../../../shared/errors";
 import { logger } from "../../logger";
 import axios from "axios";
+import { parse as parseJson } from "lossless-json";
+
+// Cashfree sends the same ID as a number in some webhook versions and a
+// decimal string in others. Preserve the original digits before Zod validation.
+function gatewayJson(raw: string): unknown {
+  return parseJson(raw, null, (digits: string) => {
+    const n = Number(digits);
+    return /^\d+$/.test(digits) && !Number.isSafeInteger(n) ? digits : n;
+  });
+}
 import {
   createHash,
   createHmac,
@@ -71,6 +81,10 @@ export class CashfreeAdapter implements IPaymentGateway {
   private readonly client = axios.create({
     baseURL: env.CASHFREE_URL + "/pg",
     timeout: 8000,
+    transformResponse: [(body: unknown) => {
+      if (typeof body !== "string" || !body.trim()) return body;
+      try { return gatewayJson(body); } catch { throw new Error("Invalid Cashfree response"); }
+    }],
     maxRedirects: 0,
     maxContentLength: 1024 * 1024,
     headers: {
@@ -130,6 +144,53 @@ export class CashfreeAdapter implements IPaymentGateway {
     }
   }
 
+  private resolveReturnUrl(requestedUrl?: string, isTopup?: boolean): string | undefined {
+    const isLive = env.CASHFREE_URL === "https://api.cashfree.com";
+    let candidate = env.CASHFREE_RETURN_URL || "";
+
+    if (requestedUrl) {
+      try {
+        const parsed = new URL(requestedUrl);
+        const allowedOrigins = env.CORS_ORIGINS.split(",")
+          .map((s) => s.trim())
+          .filter((s) => s && s !== "*");
+        if (env.CASHFREE_RETURN_URL) {
+          try {
+            allowedOrigins.push(new URL(env.CASHFREE_RETURN_URL).origin);
+          } catch {}
+        }
+        const protoOk = isLive
+          ? parsed.protocol === "https:"
+          : parsed.protocol === "https:" || parsed.protocol === "http:";
+        const pathOk =
+          parsed.pathname === "/payment/complete" ||
+          parsed.pathname === "/payment-result" ||
+          parsed.pathname.endsWith("/payments/redirect");
+        if (protoOk && pathOk && allowedOrigins.includes(parsed.origin)) {
+          candidate = requestedUrl;
+        }
+      } catch {
+        // Fall back to configured CASHFREE_RETURN_URL
+      }
+    }
+
+    if (!candidate) return undefined;
+    if (isLive && !candidate.startsWith("https://")) return undefined;
+
+    if (isTopup) {
+      try {
+        const url = new URL(candidate);
+        if (!url.searchParams.has("kind")) {
+          url.searchParams.set("kind", "wallet");
+        }
+        return url.toString().replace(/%7Border_id%7D/gi, "{order_id}");
+      } catch {
+        return candidate;
+      }
+    }
+    return candidate;
+  }
+
   async createPaymentIntent(
     p: PaymentIntentParams,
   ): Promise<PaymentIntentResult> {
@@ -145,6 +206,14 @@ export class CashfreeAdapter implements IPaymentGateway {
       throw new ValidationError(
         "Cashfree requires a valid Indian phone number and an INR amount of at least 1",
       );
+    const cleanEmail =
+      p.customerEmail &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.customerEmail.trim()) &&
+      !p.customerEmail.trim().endsWith("@mobile.aibus.app")
+        ? p.customerEmail.trim().slice(0, 100)
+        : undefined;
+    const cleanName = p.customerName?.trim().slice(0, 100) || undefined;
+    const returnUrl = this.resolveReturnUrl(p.redirectUrl, p.isTopup);
     // Cashfree requires at least 15 minutes. The shorter supplier deadline still controls fulfillment.
     const order = orderSchema.parse(
       await this.request(
@@ -153,9 +222,14 @@ export class CashfreeAdapter implements IPaymentGateway {
           order_id: orderId,
           order_currency: "INR",
           order_amount: p.amount,
-          customer_details: { customer_id: p.bookingId, customer_phone: phone },
+          customer_details: {
+            customer_id: p.bookingId,
+            customer_phone: phone,
+            ...(cleanEmail ? { customer_email: cleanEmail } : {}),
+            ...(cleanName ? { customer_name: cleanName } : {}),
+          },
           order_meta: {
-            return_url: env.CASHFREE_RETURN_URL || undefined,
+            return_url: returnUrl,
             notify_url: env.CASHFREE_NOTIFY_URL || undefined,
           },
           order_tags: p.notes,
@@ -204,6 +278,7 @@ export class CashfreeAdapter implements IPaymentGateway {
     const order = orderSchema.parse(await this.request(path));
     if (
       order.order_id !== orderId ||
+      (p.bookingId && order.customer_details.customer_id !== p.bookingId) ||
       (p.customerId &&
         (order.customer_details.customer_id !== p.customerId ||
           order.order_tags?.purpose !== "CUSTOMER_WALLET_TOPUP" ||
@@ -289,6 +364,10 @@ export class CashfreeAdapter implements IPaymentGateway {
     raw: string,
     headers: Record<string, string | string[] | undefined>,
   ) {
+    return CashfreeAdapter.isValidSignature(raw, headers);
+  }
+
+  static isValidSignature(raw: string, headers: Record<string, string | string[] | undefined>) {
     const timestamp = headers["x-webhook-timestamp"],
       signature = headers["x-webhook-signature"];
     if (
@@ -310,14 +389,57 @@ export class CashfreeAdapter implements IPaymentGateway {
   }
 
   parseWebhookPayload(raw: string): WebhookEventNormalized {
-    const event = JSON.parse(raw);
+    const event = z.object({
+      type: z.string(),
+      data: z.unknown().optional(),
+    }).parse(gatewayJson(raw));
     const eventType = String(event?.type);
     const base = { gateway: this.gatewayName, eventType, rawPayload: event };
+    if (eventType === "REFUND_STATUS_WEBHOOK" && event.data && typeof event.data === "object") {
+      const parsedRefund = z
+        .object({
+          refund: z.object({
+            order_id: id,
+            refund_id: id,
+            cf_refund_id: cfId,
+            cf_payment_id: cfId.optional(),
+            refund_amount: money,
+            refund_status: z.string(),
+            refund_currency: z.string(),
+          }),
+        })
+        .safeParse(event.data);
+      if (parsedRefund.success && parsedRefund.data.refund.refund_currency === "INR") {
+        const ref = parsedRefund.data.refund;
+        const normalizedStatus =
+          ref.refund_status === "SUCCESS"
+            ? "SUCCESS"
+            : ["PENDING", "ONHOLD", "IN_PROGRESS"].includes(ref.refund_status)
+              ? "PENDING"
+              : "FAILED";
+        return {
+          ...base,
+          eventId: `cashfree-refund-${ref.cf_refund_id}-${ref.refund_status}`,
+          merchantTxnId: ref.order_id,
+          gatewayOrderId: ref.order_id,
+          gatewayPaymentId: ref.cf_payment_id,
+          amount: ref.refund_amount,
+          status: normalizedStatus,
+        };
+      }
+      return { ...base, merchantTxnId: "", eventId: "", status: "IGNORED" };
+    }
     if (eventType !== "PAYMENT_SUCCESS_WEBHOOK")
       return { ...base, merchantTxnId: "", eventId: "", status: "IGNORED" };
-    const orderId = id.parse(event.data.order.order_id);
-    const payment = event.data.payment;
-    const paymentId = cfId.parse(payment.cf_payment_id);
+    const { order, payment } = z.object({
+      order: z.object({ order_id: id }),
+      payment: z.object({
+        cf_payment_id: cfId, payment_status: z.string(),
+        payment_currency: z.string(), payment_amount: money,
+      }),
+    }).parse(event.data);
+    const orderId = order.order_id;
+    const paymentId = payment.cf_payment_id;
     if (
       payment.payment_status !== "SUCCESS" ||
       payment.payment_currency !== "INR"
@@ -330,7 +452,7 @@ export class CashfreeAdapter implements IPaymentGateway {
       gatewayOrderId: orderId,
       gatewayPaymentId: paymentId,
       status: "SUCCESS",
-      amount: money.parse(payment.payment_amount),
+      amount: payment.payment_amount,
     };
   }
 }

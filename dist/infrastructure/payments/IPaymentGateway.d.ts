@@ -27,6 +27,7 @@ export interface PaymentIntentResult {
     expiresAt?: Date;
 }
 export interface VerifyPaymentParams {
+    bookingId?: string;
     merchantTxnId: string;
     gatewayOrderId?: string;
     gatewayPaymentId?: string;

@@ -19,11 +19,11 @@ export declare class LedgerManagementService {
             } | null;
         } & {
             type: import("@prisma/client").$Enums.LedgerEntryType;
+            currency: string;
             id: string;
             agentId: string | null;
             idempotencyKey: string | null;
             bookingId: string | null;
-            currency: string;
             cancellationId: string | null;
             referenceId: string | null;
             description: string;

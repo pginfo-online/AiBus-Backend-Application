@@ -4,9 +4,9 @@ export declare const listTicketsQuerySchema: z.ZodObject<{
     limit: z.ZodDefault<z.ZodOptional<z.ZodCoercedNumber<unknown>>>;
     search: z.ZodOptional<z.ZodString>;
     status: z.ZodOptional<z.ZodEnum<{
+        IN_PROGRESS: "IN_PROGRESS";
         RESOLVED: "RESOLVED";
         OPEN: "OPEN";
-        IN_PROGRESS: "IN_PROGRESS";
         AWAITING_CUSTOMER: "AWAITING_CUSTOMER";
         CLOSED: "CLOSED";
         ESCALATED: "ESCALATED";
@@ -59,9 +59,9 @@ export declare const createTicketBodySchema: z.ZodObject<{
 }, z.core.$strict>;
 export declare const updateTicketBodySchema: z.ZodObject<{
     status: z.ZodOptional<z.ZodEnum<{
+        IN_PROGRESS: "IN_PROGRESS";
         RESOLVED: "RESOLVED";
         OPEN: "OPEN";
-        IN_PROGRESS: "IN_PROGRESS";
         AWAITING_CUSTOMER: "AWAITING_CUSTOMER";
         CLOSED: "CLOSED";
         ESCALATED: "ESCALATED";
