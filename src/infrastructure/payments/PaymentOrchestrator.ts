@@ -5,6 +5,8 @@ import {
   GatewayName,
   PaymentIntentParams,
   PaymentIntentResult,
+  PaymentOptionsParams,
+  PaymentOptionsResult,
   VerifyPaymentParams,
   PaymentVerificationResult,
   ProcessRefundParams,
@@ -139,6 +141,32 @@ export class PaymentOrchestrator {
 
       throw new ProviderUnavailableError("Cashfree");
     }
+  }
+
+  /**
+   * Discover enabled Cashfree payment options cleanly with non-fatal fallback.
+   */
+  public async getPaymentOptions(
+    params: PaymentOptionsParams = {},
+  ): Promise<PaymentOptionsResult> {
+    const adapter = this.getAdapter("CASHFREE");
+    if (typeof adapter.getPaymentOptions === "function") {
+      return adapter.getPaymentOptions(params);
+    }
+    const environment =
+      env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox";
+    return {
+      gateway: "CASHFREE",
+      environment,
+      source: "catalog",
+      enabledModes: ["UPI", "CARD", "NETBANKING", "WALLET", "PAY_LATER"],
+      upi: [],
+      cards: [],
+      netbanking: [],
+      wallets: [],
+      payLater: [],
+      emi: [],
+    };
   }
 
   /**

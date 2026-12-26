@@ -11,8 +11,15 @@ export declare const createPaymentIntentSchema: z.ZodObject<{
         CARD: "CARD";
         NETBANKING: "NETBANKING";
         WALLET: "WALLET";
+        PAY_LATER: "PAY_LATER";
+        EMI: "EMI";
         ALL: "ALL";
     }>>;
+}, z.core.$strip>;
+export declare const paymentOptionsQuerySchema: z.ZodObject<{
+    amount: z.ZodOptional<z.ZodCoercedNumber<unknown>>;
+    paymentSessionId: z.ZodOptional<z.ZodString>;
+    bookingId: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export declare const verifyPaymentSchema: z.ZodObject<{
     bookingId: z.ZodString;
@@ -21,5 +28,6 @@ export declare const verifyPaymentSchema: z.ZodObject<{
     gatewayPaymentId: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 export type CreatePaymentIntentInput = z.infer<typeof createPaymentIntentSchema>;
+export type PaymentOptionsQueryInput = z.infer<typeof paymentOptionsQuerySchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;
 //# sourceMappingURL=payments.validation.d.ts.map

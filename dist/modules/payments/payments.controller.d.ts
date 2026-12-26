@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 export declare class PaymentsController {
     private paymentsService;
     constructor();
+    getPaymentOptions: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     createPaymentIntent: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     payWithWallet: (req: Request, res: Response, next: NextFunction) => Promise<void>;
     resumePayment: (req: Request, res: Response, next: NextFunction) => Promise<void>;

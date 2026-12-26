@@ -91,6 +91,8 @@ export declare const createCheckoutSessionSchema: z.ZodObject<{
         CARD: "CARD";
         NETBANKING: "NETBANKING";
         WALLET: "WALLET";
+        PAY_LATER: "PAY_LATER";
+        EMI: "EMI";
         ALL: "ALL";
     }>>;
     redirectUrl: z.ZodOptional<z.ZodString>;

@@ -8,8 +8,8 @@ export declare class LedgerManagementService {
     listLedgerEntries(query: ListLedgerQuery): Promise<{
         entries: ({
             booking: {
-                status: import("@prisma/client").$Enums.BookingStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.BookingStatus;
                 bookingNumber: string;
             } | null;
             agent: {
@@ -19,8 +19,8 @@ export declare class LedgerManagementService {
             } | null;
         } & {
             type: import("@prisma/client").$Enums.LedgerEntryType;
-            currency: string;
             id: string;
+            currency: string;
             agentId: string | null;
             idempotencyKey: string | null;
             bookingId: string | null;

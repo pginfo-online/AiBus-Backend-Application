@@ -1,4 +1,4 @@
-import { IPaymentGateway, GatewayName, PaymentIntentParams, PaymentIntentResult, VerifyPaymentParams, PaymentVerificationResult, ProcessRefundParams, RefundResult } from "./IPaymentGateway";
+import { IPaymentGateway, GatewayName, PaymentIntentParams, PaymentIntentResult, PaymentOptionsParams, PaymentOptionsResult, VerifyPaymentParams, PaymentVerificationResult, ProcessRefundParams, RefundResult } from "./IPaymentGateway";
 interface GatewayHealthState {
     failureCount: number;
     successCount: number;
@@ -31,6 +31,10 @@ export declare class PaymentOrchestrator {
      * Create a Cashfree payment intent and track provider availability.
      */
     createPaymentIntent(params: PaymentIntentParams, requestedGateway?: string): Promise<PaymentIntentResult>;
+    /**
+     * Discover enabled Cashfree payment options cleanly with non-fatal fallback.
+     */
+    getPaymentOptions(params?: PaymentOptionsParams): Promise<PaymentOptionsResult>;
     /**
      * Cashfree payment verification.
      */

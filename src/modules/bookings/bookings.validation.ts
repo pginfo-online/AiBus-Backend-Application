@@ -39,7 +39,7 @@ export const createBookingSchema = z.object({
 
 export const createCheckoutSessionSchema = createBookingSchema.extend({
   gateway: z.enum(['CASHFREE', 'AUTO']).default('CASHFREE').optional(),
-  paymentMode: z.enum(['UPI','CARD','NETBANKING','WALLET','ALL']).optional(),
+  paymentMode: z.enum(['UPI','CARD','NETBANKING','WALLET','PAY_LATER','EMI','ALL']).optional(),
   redirectUrl: z.string().optional(),
 });
 

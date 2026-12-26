@@ -10,6 +10,7 @@ const payments_validation_1 = require("./payments.validation");
 const paymentsRouter = (0, express_1.Router)();
 exports.paymentsRouter = paymentsRouter;
 const controller = new payments_controller_1.PaymentsController();
+paymentsRouter.get('/options', middleware_1.optionalAuth, (0, middleware_1.validate)({ query: payments_validation_1.paymentOptionsQuerySchema }), controller.getPaymentOptions);
 // B2B Agent Wallet Payment — requires authenticated approved agent context
 paymentsRouter.post('/wallet-pay', middleware_1.authenticate, agents_middleware_1.requireAgentContext, agents_middleware_1.requireAgentKycApproved, (0, agents_middleware_1.requireAgentRoles)(client_1.AgentStaffRole.OWNER, client_1.AgentStaffRole.MANAGER, client_1.AgentStaffRole.BOOKING_AGENT), (0, middleware_1.idempotencyMiddleware)(), (0, middleware_1.validate)({ body: payments_validation_1.createPaymentIntentSchema.pick({ bookingId: true }) }), controller.payWithWallet);
 // Create payment intent — allows both guest and authenticated users

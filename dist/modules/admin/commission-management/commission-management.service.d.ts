@@ -36,8 +36,8 @@ export declare class CommissionManagementService {
     listSnapshots(query: ListCommissionSnapshotsQuery): Promise<{
         snapshots: ({
             booking: {
-                status: import("@prisma/client").$Enums.BookingStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.BookingStatus;
                 bookingNumber: string;
                 fromCityName: string;
                 toCityName: string;

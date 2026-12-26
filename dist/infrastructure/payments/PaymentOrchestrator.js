@@ -88,6 +88,28 @@ class PaymentOrchestrator {
         }
     }
     /**
+     * Discover enabled Cashfree payment options cleanly with non-fatal fallback.
+     */
+    async getPaymentOptions(params = {}) {
+        const adapter = this.getAdapter("CASHFREE");
+        if (typeof adapter.getPaymentOptions === "function") {
+            return adapter.getPaymentOptions(params);
+        }
+        const environment = env_1.env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox";
+        return {
+            gateway: "CASHFREE",
+            environment,
+            source: "catalog",
+            enabledModes: ["UPI", "CARD", "NETBANKING", "WALLET", "PAY_LATER"],
+            upi: [],
+            cards: [],
+            netbanking: [],
+            wallets: [],
+            payLater: [],
+            emi: [],
+        };
+    }
+    /**
      * Cashfree payment verification.
      */
     async verifyPayment(gatewayHint, params) {

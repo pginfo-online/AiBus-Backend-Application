@@ -34,9 +34,9 @@ export declare class HoldsService {
     }>;
     getHold(holdId: string, userId?: string): Promise<{
         userId: string | null;
+        id: string;
         status: import("@prisma/client").$Enums.HoldStatus;
         expiresAt: Date;
-        id: string;
         createdAt: Date;
         updatedAt: Date;
         providerName: string;

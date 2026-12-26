@@ -3,7 +3,45 @@
 // ---------------------------------------------------------------------------
 
 export type GatewayName = 'CASHFREE';
-export type PaymentMethodType = 'UPI' | 'CARD' | 'NETBANKING' | 'WALLET' | 'ALL';
+export type PaymentMethodCategory =
+  | 'UPI'
+  | 'CARD'
+  | 'NETBANKING'
+  | 'WALLET'
+  | 'PAY_LATER'
+  | 'EMI';
+export type PaymentMethodType = PaymentMethodCategory | 'ALL';
+
+export interface PaymentOptionChoice {
+  category: PaymentMethodCategory;
+  code: string;
+  displayName: string;
+  nick?: string;
+  group?: string;
+  minAmount?: number;
+  maxAmount?: number;
+}
+
+export interface PaymentOptionsParams {
+  amount?: number;
+  currency?: string;
+  paymentSessionId?: string;
+  customerId?: string;
+  customerPhone?: string;
+}
+
+export interface PaymentOptionsResult {
+  gateway: GatewayName;
+  environment: 'sandbox' | 'production';
+  source: 'cashfree_session' | 'cashfree_eligibility' | 'cashfree_hybrid' | 'catalog';
+  enabledModes: PaymentMethodCategory[];
+  upi: PaymentOptionChoice[];
+  cards: PaymentOptionChoice[];
+  netbanking: PaymentOptionChoice[];
+  wallets: PaymentOptionChoice[];
+  payLater: PaymentOptionChoice[];
+  emi: PaymentOptionChoice[];
+}
 
 export interface PaymentIntentParams {
   bookingId: string;
@@ -30,6 +68,7 @@ export interface PaymentIntentResult {
   paymentUrl?: string;       // Web checkout URL or deep link
   upiIntentUrl?: string;     // upi://pay URL for native app launch
   sdkPayload?: Record<string, unknown>; // Client SDK parameters (Cashfree options)
+  paymentOptions?: PaymentOptionsResult;
   expiresAt?: Date;
 }
 
@@ -92,4 +131,5 @@ export interface IPaymentGateway {
   processRefund(params: ProcessRefundParams): Promise<RefundResult>;
   verifyWebhookSignature(rawBody: string, headers: Record<string, string | string[] | undefined>): boolean;
   parseWebhookPayload(rawBody: string): WebhookEventNormalized;
+  getPaymentOptions?(params: PaymentOptionsParams): Promise<PaymentOptionsResult>;
 }

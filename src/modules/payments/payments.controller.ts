@@ -11,6 +11,16 @@ export class PaymentsController {
     this.paymentsService = PaymentsService.getInstance();
   }
 
+  public getPaymentOptions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = (req as any).user?.sub;
+      const result = await this.paymentsService.getPaymentOptions(req.query as any, userId);
+      ApiResponse.success(res, result, 'Cashfree payment options');
+    } catch (error) {
+      next(error);
+    }
+  };
+
   public createPaymentIntent = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const userId = (req as any).user?.sub;

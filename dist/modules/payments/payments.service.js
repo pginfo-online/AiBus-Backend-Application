@@ -63,6 +63,64 @@ class PaymentsService {
         }
         return PaymentsService.instance;
     }
+    async getPaymentOptions(input, userId) {
+        let amount = input.amount;
+        let paymentSessionId = input.paymentSessionId;
+        let customerId = userId;
+        let customerPhone;
+        if (input.bookingId) {
+            const prisma = (0, database_1.getPrismaClient)();
+            const booking = await prisma.booking.findUnique({
+                where: { id: input.bookingId },
+                include: {
+                    payments: {
+                        where: { status: client_1.PaymentStatus.PENDING, gateway: "CASHFREE" },
+                        orderBy: { createdAt: "desc" },
+                        take: 1,
+                    },
+                },
+            });
+            if (!booking || (booking.userId && booking.userId !== userId)) {
+                throw new errors_1.NotFoundError("Booking not found");
+            }
+            customerId = booking.userId ?? booking.id;
+            customerPhone = booking.contactPhone;
+            if (!amount) {
+                amount = Math.max(1, Number(booking.totalFare) - Number(booking.walletAmount || 0));
+            }
+            const sdkPayload = booking.payments[0]?.metadata
+                ?.sdkPayload;
+            if (!paymentSessionId && typeof sdkPayload?.paymentSessionId === "string") {
+                paymentSessionId = sdkPayload.paymentSessionId;
+            }
+        }
+        return payments_1.PaymentOrchestrator.getInstance().getPaymentOptions({
+            amount,
+            currency: "INR",
+            paymentSessionId,
+            customerId,
+            customerPhone,
+        });
+    }
+    async safePaymentOptions(amount, sdkPayload, customerId, customerPhone) {
+        try {
+            const sessionId = sdkPayload &&
+                typeof sdkPayload === "object" &&
+                typeof sdkPayload.paymentSessionId === "string"
+                ? sdkPayload.paymentSessionId
+                : undefined;
+            return await payments_1.PaymentOrchestrator.getInstance().getPaymentOptions({
+                amount,
+                currency: "INR",
+                paymentSessionId: sessionId,
+                customerId,
+                customerPhone,
+            });
+        }
+        catch {
+            return undefined;
+        }
+    }
     async createPaymentIntent(input, userId, resume) {
         const key = `lock:payment-intent:${input.bookingId}`;
         const owner = (0, uuid_1.v4)();
@@ -136,6 +194,9 @@ class PaymentsService {
             reusable &&
             existingPayment.gateway === "CASHFREE") {
             const meta = existingPayment.metadata || {};
+            const paymentOptions = input.paymentMode && input.paymentMode !== "ALL"
+                ? undefined
+                : await this.safePaymentOptions(amount, meta.sdkPayload, booking.userId ?? booking.id, booking.contactPhone);
             return {
                 paymentId: existingPayment.id,
                 merchantTxnId: existingPayment.merchantTxnId,
@@ -148,6 +209,7 @@ class PaymentsService {
                 upiIntentUrl: meta.upiIntentUrl,
                 gatewayOrderId: existingPayment.gatewayOrderId,
                 sdkPayload: meta.sdkPayload,
+                ...(paymentOptions ? { paymentOptions } : {}),
             };
         }
         if (existingPayment)
@@ -203,6 +265,7 @@ class PaymentsService {
             merchantTxnId: intentResult.merchantTxnId,
             amount,
         }, "Payment intent created successfully via orchestrator");
+        const paymentOptions = await this.safePaymentOptions(amount, intentResult.sdkPayload, booking.userId ?? booking.id, booking.contactPhone);
         return {
             paymentId: payment.id,
             expiresAt: latestHold.expiresAt,
@@ -214,6 +277,7 @@ class PaymentsService {
             upiIntentUrl: intentResult.upiIntentUrl,
             gatewayOrderId: intentResult.gatewayOrderId,
             sdkPayload: intentResult.sdkPayload,
+            ...(paymentOptions ? { paymentOptions } : {}),
         };
     }
     // A late failed attempt must not fail a replacement order or a captured booking.
@@ -811,7 +875,11 @@ async function launchCheckout(isAuto) {
   statusEl.textContent = 'Opening Cashfree secure payment page…';
   try {
     const cf = getCashfreeInstance();
-    const target = window.innerWidth < 768 ? '_modal' : '_self';
+    const isMobileWebView =
+      typeof window.Android !== 'undefined' ||
+      /Android|wv/i.test(navigator.userAgent || '') ||
+      window.innerWidth < 768;
+    const target = isMobileWebView ? '_self' : '_modal';
     const result = await cf.checkout({
       paymentSessionId: session.paymentSessionId,
       redirectTarget: target,

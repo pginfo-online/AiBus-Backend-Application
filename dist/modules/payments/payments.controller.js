@@ -10,6 +10,16 @@ class PaymentsController {
     constructor() {
         this.paymentsService = payments_service_1.PaymentsService.getInstance();
     }
+    getPaymentOptions = async (req, res, next) => {
+        try {
+            const userId = req.user?.sub;
+            const result = await this.paymentsService.getPaymentOptions(req.query, userId);
+            response_1.ApiResponse.success(res, result, 'Cashfree payment options');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     createPaymentIntent = async (req, res, next) => {
         try {
             const userId = req.user?.sub;

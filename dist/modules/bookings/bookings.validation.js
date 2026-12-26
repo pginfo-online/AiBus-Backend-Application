@@ -40,7 +40,7 @@ exports.createBookingSchema = zod_1.z.object({
 });
 exports.createCheckoutSessionSchema = exports.createBookingSchema.extend({
     gateway: zod_1.z.enum(['CASHFREE', 'AUTO']).default('CASHFREE').optional(),
-    paymentMode: zod_1.z.enum(['UPI', 'CARD', 'NETBANKING', 'WALLET', 'ALL']).optional(),
+    paymentMode: zod_1.z.enum(['UPI', 'CARD', 'NETBANKING', 'WALLET', 'PAY_LATER', 'EMI', 'ALL']).optional(),
     redirectUrl: zod_1.z.string().optional(),
 });
 exports.cancelBookingSchema = zod_1.z

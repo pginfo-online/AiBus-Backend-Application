@@ -12,8 +12,8 @@ export declare class PaymentManagementService {
             booking: {
                 contactPhone: string;
                 contactEmail: string;
-                status: import("@prisma/client").$Enums.BookingStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.BookingStatus;
                 userType: string;
                 bookingNumber: string;
                 fromCityName: string;
@@ -24,6 +24,7 @@ export declare class PaymentManagementService {
             };
         } & {
             userId: string | null;
+            id: string;
             status: import("@prisma/client").$Enums.PaymentStatus;
             merchantTxnId: string;
             gatewayOrderId: string | null;
@@ -33,7 +34,6 @@ export declare class PaymentManagementService {
             gatewayPaymentId: string | null;
             paymentMethod: string | null;
             attempts: number;
-            id: string;
             createdAt: Date;
             updatedAt: Date;
             nextCheckAt: Date;
@@ -63,8 +63,8 @@ export declare class PaymentManagementService {
             }[];
             cancellations: {
                 userId: string | null;
-                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 createdAt: Date;
                 updatedAt: Date;
                 totalFare: Prisma.Decimal;
@@ -85,10 +85,10 @@ export declare class PaymentManagementService {
             }[];
             refunds: {
                 userId: string | null;
+                id: string;
                 status: import("@prisma/client").$Enums.RefundStatus;
                 amount: Prisma.Decimal;
                 gatewayRefundId: string | null;
-                id: string;
                 createdAt: Date;
                 updatedAt: Date;
                 completedAt: Date | null;
@@ -117,8 +117,8 @@ export declare class PaymentManagementService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
+            status: import("@prisma/client").$Enums.BookingStatus;
             createdAt: Date;
             updatedAt: Date;
             agentId: string | null;
@@ -163,6 +163,7 @@ export declare class PaymentManagementService {
         };
     } & {
         userId: string | null;
+        id: string;
         status: import("@prisma/client").$Enums.PaymentStatus;
         merchantTxnId: string;
         gatewayOrderId: string | null;
@@ -172,7 +173,6 @@ export declare class PaymentManagementService {
         gatewayPaymentId: string | null;
         paymentMethod: string | null;
         attempts: number;
-        id: string;
         createdAt: Date;
         updatedAt: Date;
         nextCheckAt: Date;

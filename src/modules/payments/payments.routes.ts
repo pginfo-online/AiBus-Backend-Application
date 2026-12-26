@@ -5,11 +5,19 @@ import { AgentStaffRole } from '@prisma/client';
 import { requireAgentContext, requireAgentKycApproved, requireAgentRoles } from '../agents/agents.middleware';
 import {
   createPaymentIntentSchema,
+  paymentOptionsQuerySchema,
   verifyPaymentSchema,
 } from './payments.validation';
 
 const paymentsRouter = Router();
 const controller = new PaymentsController();
+
+paymentsRouter.get(
+  '/options',
+  optionalAuth,
+  validate({ query: paymentOptionsQuerySchema }),
+  controller.getPaymentOptions
+);
 
 // B2B Agent Wallet Payment — requires authenticated approved agent context
 paymentsRouter.post(

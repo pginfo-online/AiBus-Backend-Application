@@ -26,23 +26,23 @@ export declare class TicketsService {
                 column: number;
             }[];
             ticket: {
-                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 ticketNumber: string;
                 pnrNumber: string;
                 pdfUrl: string | null;
                 generatedAt: Date;
             } | null;
             payments: {
+                id: string;
                 status: import("@prisma/client").$Enums.PaymentStatus;
                 merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
-                id: string;
             }[];
             cancellations: {
-                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 createdAt: Date;
                 lastError: string | null;
                 seatNos: string[];
@@ -50,9 +50,9 @@ export declare class TicketsService {
                 refundAmount: import("@prisma/client/runtime/library").Decimal;
             }[];
             refunds: {
+                id: string;
                 status: import("@prisma/client").$Enums.RefundStatus;
                 amount: import("@prisma/client/runtime/library").Decimal;
-                id: string;
                 completedAt: Date | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
@@ -72,8 +72,8 @@ export declare class TicketsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
+            status: import("@prisma/client").$Enums.BookingStatus;
             createdAt: Date;
             updatedAt: Date;
             agentId: string | null;
@@ -140,23 +140,23 @@ export declare class TicketsService {
                 column: number;
             }[];
             ticket: {
-                status: import("@prisma/client").$Enums.TicketStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.TicketStatus;
                 ticketNumber: string;
                 pnrNumber: string;
                 pdfUrl: string | null;
                 generatedAt: Date;
             } | null;
             payments: {
+                id: string;
                 status: import("@prisma/client").$Enums.PaymentStatus;
                 merchantTxnId: string;
                 amount: import("@prisma/client/runtime/library").Decimal;
                 gateway: string;
-                id: string;
             }[];
             cancellations: {
-                status: import("@prisma/client").$Enums.CancellationStatus;
                 id: string;
+                status: import("@prisma/client").$Enums.CancellationStatus;
                 createdAt: Date;
                 lastError: string | null;
                 seatNos: string[];
@@ -164,9 +164,9 @@ export declare class TicketsService {
                 refundAmount: import("@prisma/client/runtime/library").Decimal;
             }[];
             refunds: {
+                id: string;
                 status: import("@prisma/client").$Enums.RefundStatus;
                 amount: import("@prisma/client/runtime/library").Decimal;
-                id: string;
                 completedAt: Date | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
@@ -186,8 +186,8 @@ export declare class TicketsService {
             contactEmail: string;
             version: number;
             userId: string | null;
-            status: import("@prisma/client").$Enums.BookingStatus;
             id: string;
+            status: import("@prisma/client").$Enums.BookingStatus;
             createdAt: Date;
             updatedAt: Date;
             agentId: string | null;

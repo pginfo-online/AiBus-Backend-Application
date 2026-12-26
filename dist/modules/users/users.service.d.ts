@@ -7,8 +7,8 @@ export declare class UsersService {
         phone: string | null;
         email: string;
         contactEmail: string | null;
-        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
+        status: import("@prisma/client").$Enums.UserStatus;
         firstName: string;
         lastName: string;
         role: import("@prisma/client").$Enums.UserRole;
@@ -26,8 +26,8 @@ export declare class UsersService {
         phone: string | null;
         email: string;
         contactEmail: string | null;
-        status: import("@prisma/client").$Enums.UserStatus;
         id: string;
+        status: import("@prisma/client").$Enums.UserStatus;
         firstName: string;
         lastName: string;
         role: import("@prisma/client").$Enums.UserRole;
