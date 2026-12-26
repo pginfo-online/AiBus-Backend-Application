@@ -26,6 +26,7 @@ class BookingsController {
         try {
             const userId = req.user?.sub;
             const agentId = req.agentId;
+            res.setHeader('Cache-Control', 'no-store');
             const expected = req.get('X-Cashfree-Environment');
             const actual = env_1.env.CASHFREE_URL === 'https://api.cashfree.com' ? 'production' : 'sandbox';
             if (expected && expected !== actual)

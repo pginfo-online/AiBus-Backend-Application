@@ -120,7 +120,25 @@ async function recoverTransactions() {
         where: { gateway: 'CASHFREE', status: { in: ['INITIATED', 'PAYMENT_PENDING'] }, createdAt: recent, updatedAt: { lt: cutoff } },
         orderBy: { updatedAt: 'asc' }, take: 20,
     });
+    // A process may exit between the durable webhook receipt and its immediate handler.
+    const receipts = await db.webhookEvent.findMany({
+        where: {
+            gateway: "CASHFREE", verified: true, processed: false,
+            eventType: { in: ["PAYMENT_SUCCESS_WEBHOOK", "REFUND_STATUS_WEBHOOK"] },
+            updatedAt: { lt: cutoff },
+        },
+        select: { id: true, updatedAt: true },
+        orderBy: { updatedAt: "asc" }, take: 20,
+    });
     const tasks = [
+        ...receipts.map(receipt => async () => {
+            const claim = await db.webhookEvent.updateMany({
+                where: { id: receipt.id, updatedAt: receipt.updatedAt, processed: false },
+                data: { updatedAt: new Date() },
+            });
+            if (claim.count)
+                await payments_service_1.PaymentsService.getInstance().processCashfreeReceipt(receipt.id);
+        }),
         ...customers.map(order => async () => {
             const claimed = await db.customerTopup.updateMany({
                 where: { merchantTxnId: order.merchantTxnId, nextCheckAt: order.nextCheckAt, completedAt: null },

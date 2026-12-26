@@ -1,1 +1,1 @@
-{"version":3,"file":"payments.routes.d.ts","sourceRoot":"","sources":["../../../src/modules/payments/payments.routes.ts"],"names":[],"mappings":"AAWA,QAAA,MAAM,cAAc,4CAAW,CAAC;AA8DhC,OAAO,EAAE,cAAc,EAAE,CAAC;AAC1B,eAAe,cAAc,CAAC"}
+{"version":3,"file":"payments.routes.d.ts","sourceRoot":"","sources":["../../../src/modules/payments/payments.routes.ts"],"names":[],"mappings":"AAcA,QAAA,MAAM,cAAc,4CAAW,CAAC;AAyFhC,OAAO,EAAE,cAAc,EAAE,CAAC;AAC1B,eAAe,cAAc,CAAC"}

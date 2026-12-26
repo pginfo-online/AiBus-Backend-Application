@@ -19,6 +19,7 @@ export declare function startHoldExpiryWorker(): import("bullmq").Worker<unknown
 export declare function startRefundWorker(): import("bullmq").Worker<unknown, any, string, import("bullmq").RedisQueueBackend, import("bullmq").JobProgress, import("bullmq").ConnectionOptions>;
 export declare function processRefund(data: {
     refundId: string;
+    expectedGatewayRefundId?: string;
     gatewayPaymentId?: string;
     merchantTxnId?: string;
 }): Promise<void>;

@@ -116,6 +116,20 @@ class PaymentOrchestrator {
         const adapter = this.getAdapter(gatewayHint);
         return adapter.verifyPayment(params);
     }
+    async createOrderQrCode(params) {
+        const adapter = this.getAdapter("CASHFREE");
+        if (typeof adapter.createOrderQrCode !== "function") {
+            throw new errors_1.ProviderUnavailableError("Cashfree");
+        }
+        return adapter.createOrderQrCode(params);
+    }
+    async fetchTerminalQrCodes(params) {
+        const adapter = this.getAdapter("CASHFREE");
+        if (typeof adapter.fetchTerminalQrCodes !== "function") {
+            throw new errors_1.ProviderUnavailableError("Cashfree");
+        }
+        return adapter.fetchTerminalQrCodes(params);
+    }
     /**
      * Cashfree refund processing.
      */

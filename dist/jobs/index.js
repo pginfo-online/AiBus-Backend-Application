@@ -365,11 +365,16 @@ async function processRefund(data) {
     }
     if (refund.destination === 'WALLET' || refund.status === client_1.RefundStatus.REVERSED)
         return;
+    // A signed status notification may arrive inside the normal polling interval.
+    // Only bypass that delay for a matching provider ID, which forces a read-only lookup.
+    if (data.expectedGatewayRefundId && data.expectedGatewayRefundId !== refund.gatewayRefundId)
+        return;
     if (refund.status === client_1.RefundStatus.COMPLETED) {
         workerLogger.info({ refundId }, "Refund already completed (idempotent)");
         return;
     }
     if (refund.status === client_1.RefundStatus.PROCESSING &&
+        !data.expectedGatewayRefundId &&
         Date.now() - refund.updatedAt.getTime() < 120000)
         return;
     const claim = await prisma.refund.updateMany({

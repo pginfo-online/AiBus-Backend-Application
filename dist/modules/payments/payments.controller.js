@@ -20,6 +20,25 @@ class PaymentsController {
             next(error);
         }
     };
+    getStaticQrCodes = async (_req, res, next) => {
+        try {
+            const result = await this.paymentsService.getStaticTerminalQrCodes();
+            response_1.ApiResponse.success(res, result, 'Static terminal UPI QR codes');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
+    createDynamicQr = async (req, res, next) => {
+        try {
+            const userId = req.user?.sub;
+            const result = await this.paymentsService.createDynamicQr(req.body, userId);
+            response_1.ApiResponse.created(res, result, 'Dynamic UPI QR generated');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     createPaymentIntent = async (req, res, next) => {
         try {
             const userId = req.user?.sub;

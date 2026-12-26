@@ -20,6 +20,8 @@ import {
 import { z } from "zod";
 import { env } from "../../../config/env";
 import type {
+  CreateOrderQrParams,
+  DynamicQrResult,
   IPaymentGateway,
   PaymentIntentParams,
   PaymentIntentResult,
@@ -32,6 +34,8 @@ import type {
   PaymentVerificationResult,
   ProcessRefundParams,
   RefundResult,
+  StaticQrCodeItem,
+  StaticQrQueryParams,
   WebhookEventNormalized,
 } from "../IPaymentGateway";
 
@@ -111,6 +115,7 @@ const cfId = z
   .transform(String);
 const money = z.number().positive().multipleOf(0.01);
 const orderSchema = z.object({
+  cf_order_id: cfId.optional(),
   order_id: id,
   order_amount: money,
   order_currency: z.literal("INR"),
@@ -119,6 +124,41 @@ const orderSchema = z.object({
   customer_details: z.object({ customer_id: z.string() }),
   order_tags: z.record(z.string(), z.string()).nullish(),
 });
+const orderPayQrSchema = z.object({
+  cf_payment_id: cfId,
+  channel: z.string().optional(),
+  payment_method: z.string().optional(),
+  payment_amount: money.optional(),
+  data: z.object({
+    url: z.string().nullish(),
+    payload: z.object({
+      qrcode: z.string().min(10),
+    }).passthrough(),
+  }),
+}).passthrough();
+const terminalTxQrSchema = z.object({
+  cf_payment_id: cfId,
+  cf_order_id: cfId.optional(),
+  payment_amount: money.optional(),
+  payment_method: z.string().optional(),
+  payment_url: z.string().nullish(),
+  qrcode: z.string().min(10),
+}).passthrough();
+const terminalStaticQrSchema = z.object({
+  bank_name: z.string().min(1),
+  qrcode: z.string().min(10),
+  qrcode_content: z.string().nullish(),
+  qrcode_status: z.string().min(1),
+  vpa: z.string().min(3),
+}).passthrough();
+
+function normalizeQrCodeImage(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("data:image/") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  return `data:image/png;base64,${trimmed}`;
+}
 const paymentSchema = z.object({
   order_id: id,
   cf_payment_id: cfId,
@@ -177,6 +217,10 @@ export class CashfreeAdapter implements IPaymentGateway {
     path: string,
     body?: object,
     key?: string,
+    opts?: {
+      headers?: Record<string, string>;
+      params?: Record<string, string | number>;
+    },
   ): Promise<unknown> {
     if (!this.isConfigured()) throw new Error("Cashfree is not configured");
     try {
@@ -184,7 +228,11 @@ export class CashfreeAdapter implements IPaymentGateway {
         url: path,
         method: body ? "POST" : "GET",
         data: body,
-        headers: key ? { "x-idempotency-key": requestKey(key) } : undefined,
+        params: opts?.params,
+        headers: {
+          ...(key ? { "x-idempotency-key": requestKey(key) } : {}),
+          ...(opts?.headers ?? {}),
+        },
       });
       return result.data;
     } catch (err) {
@@ -419,6 +467,105 @@ export class CashfreeAdapter implements IPaymentGateway {
       if (error instanceof ConflictError) throw error;
       throw new ProviderUnavailableError("Cashfree");
     }
+  }
+
+  async createOrderQrCode(params: CreateOrderQrParams): Promise<DynamicQrResult> {
+    const orderId = id.parse(params.orderId);
+    const order = orderSchema.parse(await this.request("/orders/" + orderId));
+    if (
+      order.order_id !== orderId ||
+      (params.expectedCustomerId && order.customer_details.customer_id !== params.expectedCustomerId) ||
+      (params.expectedAmount !== undefined && order.order_amount !== params.expectedAmount)
+    ) {
+      throw new Error("Order binding mismatch");
+    }
+    if (order.order_status === "PAID") {
+      throw new ConflictError("Payment already captured for this order.");
+    }
+    if (order.order_status !== "ACTIVE" || !order.payment_session_id) {
+      throw new ConflictError("Checkout unavailable. Check the latest payment status.");
+    }
+
+    const terminalId = params.cfTerminalId ?? env.CASHFREE_TERMINAL_ID;
+    const terminalPhone = params.terminalPhoneNo ?? env.CASHFREE_TERMINAL_PHONE;
+    if (params.useTerminal && (terminalId || terminalPhone)) {
+      const cfOrderId = params.cfOrderId ?? order.cf_order_id;
+      if (!cfOrderId) {
+        throw new ValidationError("Cashfree order ID unavailable for terminal QR generation");
+      }
+      const terminalRes = terminalTxQrSchema.parse(
+        await this.request("/terminal/transactions", {
+          cf_order_id: Number(cfOrderId) || cfOrderId,
+          ...(terminalId ? { cf_terminal_id: terminalId } : {}),
+          ...(terminalPhone ? { terminal_phone_no: terminalPhone } : {}),
+          payment_method: "QR_CODE",
+          add_invoice: false,
+        }),
+      );
+      return {
+        gateway: this.gatewayName,
+        orderId,
+        cfPaymentId: terminalRes.cf_payment_id,
+        cfOrderId: terminalRes.cf_order_id ?? cfOrderId,
+        channel: "terminal_qr",
+        qrCode: normalizeQrCodeImage(terminalRes.qrcode),
+        paymentUrl: terminalRes.payment_url ?? undefined,
+        paymentAmount: terminalRes.payment_amount ?? order.order_amount,
+      };
+    }
+
+    const sessionId = params.paymentSessionId || order.payment_session_id;
+    const headers: Record<string, string> = {};
+    if (params.clientDevice) headers["x-client-device"] = params.clientDevice;
+    if (params.clientOs) headers["x-client-os"] = params.clientOs.slice(0, 40);
+    if (params.clientBrowser) headers["x-client-browser"] = params.clientBrowser.slice(0, 40);
+
+    const qrRes = orderPayQrSchema.parse(
+      await this.request(
+        "/orders/sessions",
+        {
+          payment_session_id: sessionId,
+          payment_method: {
+            upi: {
+              channel: "qrcode",
+            },
+          },
+        },
+        undefined,
+        Object.keys(headers).length ? { headers } : undefined,
+      ),
+    );
+    return {
+      gateway: this.gatewayName,
+      orderId,
+      cfPaymentId: qrRes.cf_payment_id,
+      cfOrderId: order.cf_order_id,
+      channel: "qrcode",
+      qrCode: normalizeQrCodeImage(qrRes.data.payload.qrcode),
+      paymentUrl: qrRes.data.url ?? undefined,
+      paymentAmount: qrRes.payment_amount ?? order.order_amount,
+    };
+  }
+
+  async fetchTerminalQrCodes(params: StaticQrQueryParams = {}): Promise<StaticQrCodeItem[]> {
+    const cfTerminalId = params.cfTerminalId ?? env.CASHFREE_TERMINAL_ID;
+    const terminalPhoneNo = params.terminalPhoneNo ?? env.CASHFREE_TERMINAL_PHONE;
+    if (!cfTerminalId && !terminalPhoneNo) {
+      throw new ValidationError("Cashfree terminal configuration is not enabled");
+    }
+    const query: Record<string, string | number> = {};
+    if (cfTerminalId) query.cf_terminal_id = cfTerminalId;
+    else if (terminalPhoneNo) query.terminal_phone_no = terminalPhoneNo;
+
+    const raw = await this.request("/terminal/qrcodes", undefined, undefined, { params: query });
+    const rows = z.array(terminalStaticQrSchema).parse(raw);
+    return rows.map((row) => ({
+      bankName: row.bank_name,
+      qrCode: normalizeQrCodeImage(row.qrcode),
+      qrCodeContent: row.qrcode_content ?? undefined,
+      qrCodeStatus: row.qrcode_status,
+      vpa: row.vpa,
+    }));
   }
 
   async verifyPayment(

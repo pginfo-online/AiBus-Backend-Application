@@ -180,6 +180,22 @@ export class PaymentOrchestrator {
     return adapter.verifyPayment(params);
   }
 
+  public async createOrderQrCode(params: import("./IPaymentGateway").CreateOrderQrParams) {
+    const adapter = this.getAdapter("CASHFREE");
+    if (typeof adapter.createOrderQrCode !== "function") {
+      throw new ProviderUnavailableError("Cashfree");
+    }
+    return adapter.createOrderQrCode(params);
+  }
+
+  public async fetchTerminalQrCodes(params?: import("./IPaymentGateway").StaticQrQueryParams) {
+    const adapter = this.getAdapter("CASHFREE");
+    if (typeof adapter.fetchTerminalQrCodes !== "function") {
+      throw new ProviderUnavailableError("Cashfree");
+    }
+    return adapter.fetchTerminalQrCodes(params);
+  }
+
   /**
    * Cashfree refund processing.
    */

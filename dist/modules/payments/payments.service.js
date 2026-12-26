@@ -65,20 +65,12 @@ class PaymentsService {
     }
     async getPaymentOptions(input, userId) {
         let amount = input.amount;
-        let paymentSessionId = input.paymentSessionId;
         let customerId = userId;
         let customerPhone;
         if (input.bookingId) {
             const prisma = (0, database_1.getPrismaClient)();
             const booking = await prisma.booking.findUnique({
                 where: { id: input.bookingId },
-                include: {
-                    payments: {
-                        where: { status: client_1.PaymentStatus.PENDING, gateway: "CASHFREE" },
-                        orderBy: { createdAt: "desc" },
-                        take: 1,
-                    },
-                },
             });
             if (!booking || (booking.userId && booking.userId !== userId)) {
                 throw new errors_1.NotFoundError("Booking not found");
@@ -88,37 +80,245 @@ class PaymentsService {
             if (!amount) {
                 amount = Math.max(1, Number(booking.totalFare) - Number(booking.walletAmount || 0));
             }
-            const sdkPayload = booking.payments[0]?.metadata
-                ?.sdkPayload;
-            if (!paymentSessionId && typeof sdkPayload?.paymentSessionId === "string") {
-                paymentSessionId = sdkPayload.paymentSessionId;
-            }
         }
         return payments_1.PaymentOrchestrator.getInstance().getPaymentOptions({
             amount,
             currency: "INR",
-            paymentSessionId,
             customerId,
             customerPhone,
         });
     }
-    async safePaymentOptions(amount, sdkPayload, customerId, customerPhone) {
-        try {
-            const sessionId = sdkPayload &&
-                typeof sdkPayload === "object" &&
-                typeof sdkPayload.paymentSessionId === "string"
-                ? sdkPayload.paymentSessionId
-                : undefined;
-            return await payments_1.PaymentOrchestrator.getInstance().getPaymentOptions({
+    async getStaticTerminalQrCodes() {
+        if (!env_1.env.CASHFREE_TERMINAL_ID && !env_1.env.CASHFREE_TERMINAL_PHONE) {
+            return { configured: false, qrCodes: [] };
+        }
+        const qrCodes = await payments_1.PaymentOrchestrator.getInstance().fetchTerminalQrCodes();
+        return { configured: true, qrCodes };
+    }
+    async createDynamicQr(input, userId) {
+        const orchestrator = payments_1.PaymentOrchestrator.getInstance();
+        if (input.kind === "wallet") {
+            if (!userId) {
+                throw new errors_1.AuthenticationError("Authentication required for wallet QR payment");
+            }
+            const prisma = (0, database_1.getPrismaClient)();
+            const topup = await prisma.customerTopup.findUnique({
+                where: { merchantTxnId: input.merchantTxnId },
+            });
+            if (!topup || topup.userId !== userId) {
+                throw new errors_1.NotFoundError("Wallet order not found");
+            }
+            if (topup.completedAt) {
+                throw new errors_1.ConflictError("Wallet top-up is already completed");
+            }
+            const amount = Number(topup.amount);
+            const qr = await orchestrator.createOrderQrCode({
+                orderId: topup.merchantTxnId,
+                expectedCustomerId: userId,
+                expectedAmount: amount,
+                useTerminal: input.useTerminal,
+                clientDevice: input.clientDevice,
+                clientOs: input.clientOs,
+                clientBrowser: input.clientBrowser,
+            });
+            return {
+                kind: "wallet",
+                gateway: qr.gateway,
+                merchantTxnId: topup.merchantTxnId,
+                gatewayOrderId: topup.merchantTxnId,
+                cfPaymentId: qr.cfPaymentId,
+                qrCode: qr.qrCode,
+                channel: qr.channel,
+                paymentUrl: qr.paymentUrl,
                 amount,
                 currency: "INR",
-                paymentSessionId: sessionId,
-                customerId,
-                customerPhone,
-            });
+            };
         }
-        catch {
-            return undefined;
+        const bookingId = input.bookingId;
+        const key = `lock:payment-intent:${bookingId}`;
+        const owner = (0, uuid_1.v4)();
+        if (!(await (0, redis_1.acquireLock)(key, owner, 30))) {
+            throw new errors_1.ConflictError("Payment initiation is in progress");
+        }
+        try {
+            const prisma = (0, database_1.getPrismaClient)();
+            const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+            if (!booking || (booking.userId && booking.userId !== userId)) {
+                throw new errors_1.NotFoundError("Booking not found");
+            }
+            if (booking.status === client_1.BookingStatus.CONFIRMED) {
+                throw new errors_1.ValidationError("Booking is already confirmed and completed");
+            }
+            if (booking.status === client_1.BookingStatus.CANCELLED) {
+                throw new errors_1.ValidationError("Cannot initiate payment for a cancelled booking");
+            }
+            const latestHold = await prisma.seatHold.findFirst({
+                where: { bookingId: booking.id },
+                orderBy: { createdAt: "desc" },
+            });
+            const cutoffMs = (env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS || 90) * 1000;
+            if (!latestHold ||
+                latestHold.status !== client_1.HoldStatus.ACTIVE ||
+                new Date(latestHold.expiresAt).getTime() - Date.now() < cutoffMs) {
+                throw new errors_1.ValidationError(`Seat hold is unavailable or expiring in less than ${env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS || 90} seconds.`);
+            }
+            const amount = Math.round((Number(booking.totalFare) - Number(booking.walletAmount)) * 100) / 100;
+            const existingPayment = await prisma.payment.findFirst({
+                where: {
+                    bookingId: booking.id,
+                    gateway: "CASHFREE",
+                    status: {
+                        in: [
+                            client_1.PaymentStatus.PENDING,
+                            client_1.PaymentStatus.PROCESSING,
+                            client_1.PaymentStatus.SUCCESS,
+                            client_1.PaymentStatus.TIMED_OUT,
+                        ],
+                    },
+                },
+                orderBy: { createdAt: "desc" },
+            });
+            let paymentId;
+            let merchantTxnId;
+            let gatewayOrderId;
+            let paymentUrl;
+            let sdkPayload;
+            let baseMeta = {};
+            if (existingPayment || booking.status === client_1.BookingStatus.PAYMENT_PENDING) {
+                const previous = existingPayment;
+                if (!previous ||
+                    booking.status !== client_1.BookingStatus.PAYMENT_PENDING ||
+                    previous.status !== client_1.PaymentStatus.PENDING ||
+                    previous.gateway !== "CASHFREE" ||
+                    previous.gatewayOrderId !== previous.merchantTxnId ||
+                    Number(previous.amount) !== amount) {
+                    throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
+                }
+                if (!booking.userId && input.gatewayOrderId !== previous.gatewayOrderId) {
+                    throw new errors_1.NotFoundError("Payment transaction not found");
+                }
+                if ((input.merchantTxnId && input.merchantTxnId !== previous.merchantTxnId) ||
+                    (input.gatewayOrderId && input.gatewayOrderId !== previous.gatewayOrderId)) {
+                    throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
+                }
+                paymentId = previous.id;
+                merchantTxnId = previous.merchantTxnId;
+                gatewayOrderId = previous.gatewayOrderId;
+                paymentUrl = `/api/${env_1.env.API_VERSION}/payments/checkout/${previous.merchantTxnId}`;
+                baseMeta =
+                    previous.metadata && typeof previous.metadata === "object"
+                        ? { ...previous.metadata }
+                        : {};
+                const cachedQr = baseMeta.upiQr;
+                if (cachedQr?.qrCode) {
+                    const check = await orchestrator.verifyPayment("CASHFREE", {
+                        bookingId: booking.id,
+                        merchantTxnId,
+                        gatewayOrderId,
+                    });
+                    if (check.success) {
+                        await this.verifyPayment({ bookingId: booking.id, merchantTxnId, gatewayOrderId }, userId);
+                        throw new errors_1.ConflictError("Payment already captured. Refreshing booking status.");
+                    }
+                    // Reuse active pending QR if an attempt is still in flight; otherwise issue fresh QR.
+                    let canIssueFresh = false;
+                    try {
+                        sdkPayload = await this.reopenOrder(merchantTxnId, booking.id, amount);
+                        canIssueFresh = true;
+                    }
+                    catch (err) {
+                        if (err instanceof errors_1.ConflictError) {
+                            return {
+                                kind: "booking",
+                                gateway: "CASHFREE",
+                                bookingId: booking.id,
+                                paymentId,
+                                merchantTxnId,
+                                gatewayOrderId,
+                                cfPaymentId: cachedQr.cfPaymentId,
+                                qrCode: cachedQr.qrCode,
+                                channel: cachedQr.channel ?? "qrcode",
+                                paymentUrl: cachedQr.paymentUrl ?? paymentUrl,
+                                amount,
+                                currency: "INR",
+                                expiresAt: latestHold.expiresAt,
+                            };
+                        }
+                        throw err;
+                    }
+                    if (!canIssueFresh) {
+                        sdkPayload = undefined;
+                    }
+                }
+            }
+            else {
+                const intent = await this.createCashfreeIntent({
+                    bookingId: booking.id,
+                    gateway: "CASHFREE",
+                    paymentMode: "UPI",
+                    redirectUrl: input.redirectUrl,
+                }, userId);
+                paymentId = intent.paymentId;
+                merchantTxnId = intent.merchantTxnId;
+                gatewayOrderId = intent.gatewayOrderId;
+                paymentUrl = intent.paymentUrl;
+                sdkPayload = intent.sdkPayload;
+                baseMeta = { paymentUrl: intent.paymentUrl };
+            }
+            const qr = await orchestrator.createOrderQrCode({
+                orderId: merchantTxnId,
+                paymentSessionId: typeof sdkPayload?.paymentSessionId === "string"
+                    ? sdkPayload.paymentSessionId
+                    : undefined,
+                expectedCustomerId: booking.id,
+                expectedAmount: amount,
+                useTerminal: input.useTerminal,
+                clientDevice: input.clientDevice,
+                clientOs: input.clientOs,
+                clientBrowser: input.clientBrowser,
+            });
+            await prisma.payment.update({
+                where: { id: paymentId },
+                data: {
+                    paymentMethod: "UPI_QR",
+                    metadata: {
+                        ...baseMeta,
+                        upiQr: {
+                            cfPaymentId: qr.cfPaymentId,
+                            channel: qr.channel,
+                            qrCode: qr.qrCode,
+                            paymentUrl: qr.paymentUrl,
+                            generatedAt: new Date().toISOString(),
+                        },
+                    },
+                },
+            });
+            paymentLogger.info({
+                bookingId: booking.id,
+                paymentId,
+                merchantTxnId,
+                channel: qr.channel,
+                cfPaymentId: qr.cfPaymentId,
+            }, "Dynamic Cashfree UPI QR generated");
+            return {
+                kind: "booking",
+                gateway: qr.gateway,
+                bookingId: booking.id,
+                paymentId,
+                merchantTxnId,
+                gatewayOrderId,
+                cfPaymentId: qr.cfPaymentId,
+                qrCode: qr.qrCode,
+                channel: qr.channel,
+                paymentUrl: qr.paymentUrl ?? paymentUrl,
+                sdkPayload,
+                amount,
+                currency: "INR",
+                expiresAt: latestHold.expiresAt,
+            };
+        }
+        finally {
+            await (0, redis_1.releaseLock)(key, owner).catch(() => paymentLogger.warn("Could not release payment intent lock"));
         }
     }
     async createPaymentIntent(input, userId, resume) {
@@ -132,6 +332,25 @@ class PaymentsService {
         finally {
             await (0, redis_1.releaseLock)(key, owner).catch(() => paymentLogger.warn("Could not release payment intent lock"));
         }
+    }
+    async reopenOrder(orderId, bookingId, amount) {
+        const session = await payments_1.PaymentOrchestrator.getInstance().getAdapter("CASHFREE")
+            .resumeSession(orderId, bookingId, amount);
+        // The hold or payment may have changed while the gateway was responding.
+        const current = await (0, database_1.getPrismaClient)().payment.findFirst({
+            where: {
+                bookingId, merchantTxnId: orderId, gatewayOrderId: orderId, gateway: "CASHFREE",
+                status: client_1.PaymentStatus.PENDING, amount,
+                booking: { status: client_1.BookingStatus.PAYMENT_PENDING, holds: { some: {
+                            status: client_1.HoldStatus.ACTIVE,
+                            expiresAt: { gt: new Date(Date.now() + env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS * 1000) },
+                        } } },
+            },
+            select: { id: true },
+        });
+        if (!current)
+            throw new errors_1.ConflictError("Checkout has changed. Check booking status.");
+        return session;
     }
     async createCashfreeIntent(input, userId, resume) {
         const prisma = (0, database_1.getPrismaClient)();
@@ -178,42 +397,31 @@ class PaymentsService {
         const amount = Math.round((Number(booking.totalFare) - Number(booking.walletAmount)) * 100) / 100;
         // A local timer cannot prove that a previously issued order is unpayable.
         const existingPayment = await prisma.payment.findFirst({
-            where: { bookingId: booking.id, status: client_1.PaymentStatus.PENDING },
+            where: { bookingId: booking.id, gateway: "CASHFREE", status: { in: [client_1.PaymentStatus.PENDING, client_1.PaymentStatus.PROCESSING, client_1.PaymentStatus.SUCCESS, client_1.PaymentStatus.TIMED_OUT] } },
             orderBy: { createdAt: "desc" },
         });
-        const reusable = existingPayment &&
-            Number(existingPayment.amount) === amount &&
-            Date.now() - existingPayment.createdAt.getTime() < 14 * 60_000;
-        if (resume && (!reusable ||
-            booking.status !== client_1.BookingStatus.PAYMENT_PENDING || !existingPayment ||
-            existingPayment.gateway !== "CASHFREE" || existingPayment.merchantTxnId !== resume.merchantTxnId ||
-            existingPayment.gatewayOrderId !== resume.gatewayOrderId)) {
-            throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
-        }
-        if (existingPayment &&
-            reusable &&
-            existingPayment.gateway === "CASHFREE") {
-            const meta = existingPayment.metadata || {};
-            const paymentOptions = input.paymentMode && input.paymentMode !== "ALL"
-                ? undefined
-                : await this.safePaymentOptions(amount, meta.sdkPayload, booking.userId ?? booking.id, booking.contactPhone);
+        if (existingPayment || resume || booking.status === client_1.BookingStatus.PAYMENT_PENDING) {
+            const previous = existingPayment;
+            if (!previous || booking.status !== client_1.BookingStatus.PAYMENT_PENDING ||
+                previous.status !== client_1.PaymentStatus.PENDING || previous.gateway !== "CASHFREE" ||
+                previous.gatewayOrderId !== previous.merchantTxnId || Number(previous.amount) !== amount ||
+                (resume && (previous.merchantTxnId !== resume.merchantTxnId ||
+                    previous.gatewayOrderId !== resume.gatewayOrderId))) {
+                throw new errors_1.ConflictError("This order is no longer available. Check booking status.");
+            }
+            const sdkPayload = await this.reopenOrder(previous.merchantTxnId, booking.id, amount);
             return {
-                paymentId: existingPayment.id,
-                merchantTxnId: existingPayment.merchantTxnId,
+                paymentId: previous.id,
+                merchantTxnId: previous.merchantTxnId,
                 amount,
                 currency: "INR",
-                gateway: existingPayment.gateway,
+                gateway: previous.gateway,
                 expiresAt: latestHold.expiresAt,
-                paymentUrl: meta.paymentUrl ||
-                    `/api/v1/payments/checkout/${existingPayment.merchantTxnId}`,
-                upiIntentUrl: meta.upiIntentUrl,
-                gatewayOrderId: existingPayment.gatewayOrderId,
-                sdkPayload: meta.sdkPayload,
-                ...(paymentOptions ? { paymentOptions } : {}),
+                paymentUrl: `/api/${env_1.env.API_VERSION}/payments/checkout/${previous.merchantTxnId}`,
+                gatewayOrderId: previous.gatewayOrderId,
+                sdkPayload,
             };
         }
-        if (existingPayment)
-            throw new errors_1.ConflictError("Previous payment requires reconciliation");
         // Create the Cashfree order
         const orchestrator = payments_1.PaymentOrchestrator.getInstance();
         const intentResult = await orchestrator.createPaymentIntent({
@@ -234,7 +442,7 @@ class PaymentsService {
         const payment = await prisma.$transaction(async (tx) => {
             const changed = await tx.booking.updateMany({
                 where: { id: booking.id, version: booking.version, status: { in: eligibleStatuses },
-                    holds: { some: { id: latestHold.id, status: client_1.HoldStatus.ACTIVE, expiresAt: { gt: new Date() } } } },
+                    holds: { some: { id: latestHold.id, status: client_1.HoldStatus.ACTIVE, expiresAt: { gt: new Date(Date.now() + env_1.env.PAYMENT_HOLD_CUTOFF_SECONDS * 1000) } } } },
                 data: { status: client_1.BookingStatus.PAYMENT_PENDING, version: { increment: 1 } },
             });
             if (!changed.count)
@@ -253,7 +461,6 @@ class PaymentsService {
                     metadata: {
                         paymentUrl: intentResult.paymentUrl,
                         upiIntentUrl: intentResult.upiIntentUrl,
-                        sdkPayload: intentResult.sdkPayload,
                     },
                 },
             });
@@ -265,7 +472,6 @@ class PaymentsService {
             merchantTxnId: intentResult.merchantTxnId,
             amount,
         }, "Payment intent created successfully via orchestrator");
-        const paymentOptions = await this.safePaymentOptions(amount, intentResult.sdkPayload, booking.userId ?? booking.id, booking.contactPhone);
         return {
             paymentId: payment.id,
             expiresAt: latestHold.expiresAt,
@@ -277,7 +483,6 @@ class PaymentsService {
             upiIntentUrl: intentResult.upiIntentUrl,
             gatewayOrderId: intentResult.gatewayOrderId,
             sdkPayload: intentResult.sdkPayload,
-            ...(paymentOptions ? { paymentOptions } : {}),
         };
     }
     // A late failed attempt must not fail a replacement order or a captured booking.
@@ -538,128 +743,125 @@ class PaymentsService {
             throw new errors_1.AuthorizationError("Invalid Cashfree webhook signature");
         }
         const event = cashfreeAdapter.parseWebhookPayload(rawBody);
-        if (event.eventType === "REFUND_STATUS_WEBHOOK" && event.gatewayOrderId && event.eventId) {
-            await prisma.webhookEvent.createMany({
-                data: [
-                    {
-                        eventId: event.eventId,
-                        gateway: "CASHFREE",
-                        eventType: event.eventType,
-                        verified: true,
-                        payload: {
-                            orderId: event.gatewayOrderId,
-                            paymentId: event.gatewayPaymentId,
-                            status: event.status,
-                            amount: event.amount,
-                        },
-                    },
-                ],
-                skipDuplicates: true,
-            });
-            const refundReceipt = await prisma.webhookEvent.findUniqueOrThrow({
-                where: { eventId: event.eventId },
-            });
-            if (refundReceipt.processed)
-                return { status: "OK" };
-            const refundPayment = await prisma.payment.findFirst({
-                where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
-            });
-            if (refundPayment) {
-                const { processRefund } = await Promise.resolve().then(() => __importStar(require("../../jobs")));
-                const pendingRefunds = await prisma.refund.findMany({
-                    where: {
-                        paymentId: refundPayment.id,
-                        destination: "ORIGINAL_PAYMENT_METHOD",
-                        status: { in: ["PENDING", "PROCESSING", "FAILED"] },
-                    },
-                    select: { id: true },
-                });
-                for (const r of pendingRefunds) {
-                    await processRefund({ refundId: r.id }).catch(() => { });
-                }
-            }
-            await prisma.webhookEvent.update({
-                where: { id: refundReceipt.id },
-                data: { processed: true, processedAt: new Date() },
-            });
-            return { status: "OK" };
-        }
-        if (!event.gatewayOrderId || event.status !== "SUCCESS") {
+        const { eventId, eventType, gatewayOrderId: orderId, gatewayPaymentId: paymentId, gatewayRefundId, amount } = event;
+        if (!eventId || !orderId || !amount || event.status === "IGNORED")
             return { status: "IGNORED" };
-        }
-        const { eventId } = event;
-        await prisma.webhookEvent.createMany({
-            data: [
-                {
-                    eventId,
-                    gateway: "CASHFREE",
-                    eventType: event.eventType,
-                    verified: true,
-                    payload: {
-                        orderId: event.gatewayOrderId,
-                        paymentId: event.gatewayPaymentId,
-                        status: event.status,
-                    },
-                },
-            ],
+        // Acknowledge only after a durable write. No provider calls on the delivery path.
+        const inserted = await prisma.webhookEvent.createMany({
+            data: [{
+                    eventId, gateway: "CASHFREE", eventType, verified: true,
+                    payload: { orderId, paymentId, gatewayRefundId, amount, status: event.status },
+                }],
             skipDuplicates: true,
         });
-        const receipt = await prisma.webhookEvent.findUniqueOrThrow({
-            where: { eventId },
-        });
+        const receipt = await prisma.webhookEvent.findUniqueOrThrow({ where: { eventId } });
         const stored = receipt.payload;
-        if (stored?.orderId !== event.gatewayOrderId || stored.paymentId !== event.gatewayPaymentId)
+        if (!receipt.verified || receipt.eventType !== eventType || stored?.orderId !== orderId ||
+            stored.paymentId !== paymentId || (stored.amount !== undefined && stored.amount !== amount))
             throw new errors_1.ValidationError("Webhook receipt does not match the original order");
-        if (receipt.processed)
-            return { status: "OK" };
+        if (!receipt.processed && stored.amount === undefined) {
+            // Older receipts omitted the signed amount. Upgrade only on validated redelivery.
+            await prisma.webhookEvent.updateMany({
+                where: { id: receipt.id, processed: false },
+                data: { payload: { orderId, paymentId, gatewayRefundId, amount, status: event.status } },
+            });
+        }
+        if (inserted.count || (!receipt.processed && stored.amount === undefined)) {
+            setImmediate(() => {
+                void this.processCashfreeReceipt(receipt.id).catch(() => paymentLogger.warn({ eventId }, "Cashfree receipt deferred to recovery"));
+            });
+        }
+        return { status: "OK" };
+    }
+    async processCashfreeReceipt(id) {
+        const prisma = (0, database_1.getPrismaClient)();
+        const receipt = await prisma.webhookEvent.findUniqueOrThrow({ where: { id } });
+        if (receipt.processed || !receipt.verified || receipt.gateway !== "CASHFREE")
+            return;
+        const { orderId, paymentId, amount, gatewayRefundId, status } = receipt.payload;
+        if (!orderId || !amount)
+            throw new Error("Incomplete Cashfree receipt");
+        if (receipt.eventType === "REFUND_STATUS_WEBHOOK") {
+            const { processRefund } = await Promise.resolve().then(() => __importStar(require("../../jobs")));
+            // A refund event can only trigger a status lookup on its own accepted refund.
+            // It must never initiate a new refund or retry a different partial refund.
+            if (!gatewayRefundId)
+                throw new Error("Incomplete Cashfree refund receipt");
+            const refund = await prisma.refund.findFirst({
+                where: {
+                    gatewayRefundId, amount,
+                    payment: { gateway: "CASHFREE", gatewayOrderId: orderId, gatewayPaymentId: paymentId },
+                    destination: "ORIGINAL_PAYMENT_METHOD",
+                },
+                select: { id: true, status: true },
+            });
+            if (!refund)
+                throw new Error("Cashfree refund is not recorded locally");
+            if (refund.status !== "COMPLETED" && refund.status !== "REVERSED") {
+                await processRefund({ refundId: refund.id, expectedGatewayRefundId: gatewayRefundId });
+                if (status === "SUCCESS" && !(await prisma.refund.findFirst({
+                    where: { id: refund.id, status: "COMPLETED" }, select: { id: true },
+                })))
+                    throw new Error("Cashfree refund reconciliation is pending");
+            }
+        }
+        else if (receipt.eventType === "PAYMENT_SUCCESS_WEBHOOK" && paymentId) {
+            await this.reconcileCashfreeCapture(orderId, paymentId, amount);
+        }
+        else {
+            throw new Error("Unsupported Cashfree receipt");
+        }
+        await prisma.webhookEvent.update({
+            where: { id }, data: { processed: true, processedAt: new Date() },
+        });
+    }
+    async reconcileCashfreeCapture(orderId, paymentId, amount) {
+        const prisma = (0, database_1.getPrismaClient)();
         const payment = await prisma.payment.findFirst({
-            where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
+            where: { gateway: "CASHFREE", gatewayOrderId: orderId },
         });
         if (payment) {
             if (Math.round(Number(payment.amount) * 100) !==
-                Math.round(Number(event.amount ?? 0) * 100) ||
-                !event.gatewayPaymentId)
+                Math.round(amount * 100))
                 throw new errors_1.ValidationError("Webhook amount or payment identifier mismatch");
             const result = await this.verifyPayment({
                 bookingId: payment.bookingId,
                 merchantTxnId: payment.merchantTxnId,
-                gatewayPaymentId: event.gatewayPaymentId,
+                gatewayPaymentId: paymentId,
             }, undefined, true, { source: "webhook" });
             if (!bookingOutcome_1.settledPaymentStatuses.includes(result.payment.status))
                 throw new Error("Captured payment reconciliation is pending");
-            if (result.payment.gatewayPaymentId !== event.gatewayPaymentId)
+            if (result.payment.gatewayPaymentId !== paymentId)
                 throw new errors_1.ValidationError("Webhook does not match the settled payment");
             // Client verification may already have captured this order before delivery.
             if (!payment.webhookVerified)
                 await prisma.payment.updateMany({
-                    where: { id: payment.id, gatewayPaymentId: event.gatewayPaymentId, webhookVerified: false },
+                    where: { id: payment.id, gatewayPaymentId: paymentId, webhookVerified: false },
                     data: { webhookVerified: true },
                 });
         }
         else {
             const topup = await prisma.walletTopup.findFirst({
-                where: { gateway: "CASHFREE", gatewayOrderId: event.gatewayOrderId },
+                where: { gateway: "CASHFREE", gatewayOrderId: orderId },
             });
             if (topup) {
-                if (!event.gatewayPaymentId)
-                    throw new Error("Topup payment identification pending");
-                await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, event.gatewayPaymentId, topup.agentId, "webhook");
+                if (Number(topup.amount) !== amount)
+                    throw new errors_1.ValidationError("Top-up amount mismatch");
+                await agents_service_1.AgentsService.getInstance().confirmTopup(topup.merchantTxnId, paymentId, topup.agentId, "webhook");
             }
             else {
-                if (event.merchantTxnId.startsWith("WTOPUP-") && event.gatewayPaymentId) {
+                if (orderId.startsWith("WTOPUP-")) {
+                    const customer = await prisma.customerTopup.findUnique({ where: { merchantTxnId: orderId } });
+                    if (!customer || Number(customer.amount) !== amount)
+                        throw new errors_1.ValidationError("Top-up amount mismatch");
                     const { UsersService } = await Promise.resolve().then(() => __importStar(require("../users/users.service")));
-                    await UsersService.getInstance().settleWalletTopup(event.merchantTxnId, event.gatewayPaymentId);
+                    await UsersService.getInstance().settleWalletTopup(orderId, paymentId);
                 }
                 else {
                     throw new Error("Cashfree order is not recorded locally");
                 }
             }
         }
-        await prisma.webhookEvent.update({
-            where: { id: receipt.id },
-            data: { processed: true, processedAt: new Date() },
-        });
-        return { status: "OK" };
     }
     /**
      * B2B Agent Wallet Debit Payment
@@ -816,16 +1018,12 @@ class PaymentsService {
             include: { booking: { select: { status: true, holds: { orderBy: { createdAt: 'desc' }, take: 1 } } } },
         });
         const hold = payment?.booking.holds[0];
-        const sdk = payment?.metadata?.sdkPayload;
         if (payment?.gateway !== 'CASHFREE' || payment.status !== 'PENDING' ||
             payment.booking.status !== 'PAYMENT_PENDING' || hold?.status !== 'ACTIVE' ||
-            hold.expiresAt.getTime() <= Date.now() ||
-            !sdk?.paymentSessionId)
+            hold.expiresAt.getTime() <= Date.now() || payment.gatewayOrderId !== merchantTxnId)
             throw new errors_1.NotFoundError('Checkout is unavailable');
-        const environment = env_1.env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox";
-        if (sdk.environment !== environment || payment.gatewayOrderId !== merchantTxnId ||
-            sdk.orderId !== merchantTxnId)
-            throw new errors_1.NotFoundError("Checkout is unavailable");
+        const sdk = await this.reopenOrder(merchantTxnId, payment.bookingId, Number(payment.amount));
+        const environment = sdk.environment;
         const payload = JSON.stringify({
             environment,
             paymentSessionId: sdk.paymentSessionId,

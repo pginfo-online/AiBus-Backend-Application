@@ -13,6 +13,7 @@ import { getPrismaClient } from "../../infrastructure/database";
 import { BookingsService } from "../bookings/bookings.service";
 import { emitBookingStatus } from "../bookings/bookingEvents";
 import {
+  AuthenticationError,
   NotFoundError,
   ValidationError,
   AuthorizationError,
@@ -21,6 +22,7 @@ import {
 import { logger } from "../../infrastructure/logger";
 import { PaymentStatus, BookingStatus, HoldStatus } from "@prisma/client";
 import {
+  CreateDynamicQrInput,
   CreatePaymentIntentInput,
   PaymentOptionsQueryInput,
   VerifyPaymentInput,
@@ -81,6 +83,284 @@ export class PaymentsService {
       customerId,
       customerPhone,
     });
+  }
+
+  public async getStaticTerminalQrCodes() {
+    if (!env.CASHFREE_TERMINAL_ID && !env.CASHFREE_TERMINAL_PHONE) {
+      return { configured: false, qrCodes: [] as const };
+    }
+    const qrCodes = await PaymentOrchestrator.getInstance().fetchTerminalQrCodes();
+    return { configured: true, qrCodes };
+  }
+
+  public async createDynamicQr(
+    input: CreateDynamicQrInput,
+    userId?: string,
+  ) {
+    const orchestrator = PaymentOrchestrator.getInstance();
+
+    if (input.kind === "wallet") {
+      if (!userId) {
+        throw new AuthenticationError("Authentication required for wallet QR payment");
+      }
+      const prisma = getPrismaClient();
+      const topup = await prisma.customerTopup.findUnique({
+        where: { merchantTxnId: input.merchantTxnId! },
+      });
+      if (!topup || topup.userId !== userId) {
+        throw new NotFoundError("Wallet order not found");
+      }
+      if (topup.completedAt) {
+        throw new ConflictError("Wallet top-up is already completed");
+      }
+      const amount = Number(topup.amount);
+      const qr = await orchestrator.createOrderQrCode({
+        orderId: topup.merchantTxnId,
+        expectedCustomerId: userId,
+        expectedAmount: amount,
+        useTerminal: input.useTerminal,
+        clientDevice: input.clientDevice,
+        clientOs: input.clientOs,
+        clientBrowser: input.clientBrowser,
+      });
+      return {
+        kind: "wallet" as const,
+        gateway: qr.gateway,
+        merchantTxnId: topup.merchantTxnId,
+        gatewayOrderId: topup.merchantTxnId,
+        cfPaymentId: qr.cfPaymentId,
+        qrCode: qr.qrCode,
+        channel: qr.channel,
+        paymentUrl: qr.paymentUrl,
+        amount,
+        currency: "INR" as const,
+      };
+    }
+
+    const bookingId = input.bookingId!;
+    const key = `lock:payment-intent:${bookingId}`;
+    const owner = uuidv4();
+    if (!(await acquireLock(key, owner, 30))) {
+      throw new ConflictError("Payment initiation is in progress");
+    }
+
+    try {
+      const prisma = getPrismaClient();
+      const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+      if (!booking || (booking.userId && booking.userId !== userId)) {
+        throw new NotFoundError("Booking not found");
+      }
+      if (booking.status === BookingStatus.CONFIRMED) {
+        throw new ValidationError("Booking is already confirmed and completed");
+      }
+      if (booking.status === BookingStatus.CANCELLED) {
+        throw new ValidationError("Cannot initiate payment for a cancelled booking");
+      }
+
+      const latestHold = await prisma.seatHold.findFirst({
+        where: { bookingId: booking.id },
+        orderBy: { createdAt: "desc" },
+      });
+      const cutoffMs = (env.PAYMENT_HOLD_CUTOFF_SECONDS || 90) * 1000;
+      if (
+        !latestHold ||
+        latestHold.status !== HoldStatus.ACTIVE ||
+        new Date(latestHold.expiresAt).getTime() - Date.now() < cutoffMs
+      ) {
+        throw new ValidationError(
+          `Seat hold is unavailable or expiring in less than ${env.PAYMENT_HOLD_CUTOFF_SECONDS || 90} seconds.`,
+        );
+      }
+
+      const amount =
+        Math.round((Number(booking.totalFare) - Number(booking.walletAmount)) * 100) / 100;
+
+      const existingPayment = await prisma.payment.findFirst({
+        where: {
+          bookingId: booking.id,
+          gateway: "CASHFREE",
+          status: {
+            in: [
+              PaymentStatus.PENDING,
+              PaymentStatus.PROCESSING,
+              PaymentStatus.SUCCESS,
+              PaymentStatus.TIMED_OUT,
+            ],
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      let paymentId: string;
+      let merchantTxnId: string;
+      let gatewayOrderId: string;
+      let paymentUrl: string | undefined;
+      let sdkPayload: Record<string, unknown> | undefined;
+      let baseMeta: Record<string, unknown> = {};
+
+      if (existingPayment || booking.status === BookingStatus.PAYMENT_PENDING) {
+        const previous = existingPayment;
+        if (
+          !previous ||
+          booking.status !== BookingStatus.PAYMENT_PENDING ||
+          previous.status !== PaymentStatus.PENDING ||
+          previous.gateway !== "CASHFREE" ||
+          previous.gatewayOrderId !== previous.merchantTxnId ||
+          Number(previous.amount) !== amount
+        ) {
+          throw new ConflictError("This order is no longer available. Check booking status.");
+        }
+        if (!booking.userId && input.gatewayOrderId !== previous.gatewayOrderId) {
+          throw new NotFoundError("Payment transaction not found");
+        }
+        if (
+          (input.merchantTxnId && input.merchantTxnId !== previous.merchantTxnId) ||
+          (input.gatewayOrderId && input.gatewayOrderId !== previous.gatewayOrderId)
+        ) {
+          throw new ConflictError("This order is no longer available. Check booking status.");
+        }
+
+        paymentId = previous.id;
+        merchantTxnId = previous.merchantTxnId;
+        gatewayOrderId = previous.gatewayOrderId;
+        paymentUrl = `/api/${env.API_VERSION}/payments/checkout/${previous.merchantTxnId}`;
+        baseMeta =
+          previous.metadata && typeof previous.metadata === "object"
+            ? { ...(previous.metadata as Record<string, unknown>) }
+            : {};
+
+        const cachedQr = baseMeta.upiQr as
+          | {
+              qrCode?: string;
+              cfPaymentId?: string;
+              channel?: "qrcode" | "terminal_qr";
+              paymentUrl?: string;
+            }
+          | undefined;
+
+        if (cachedQr?.qrCode) {
+          const check = await orchestrator.verifyPayment("CASHFREE", {
+            bookingId: booking.id,
+            merchantTxnId,
+            gatewayOrderId,
+          });
+          if (check.success) {
+            await this.verifyPayment(
+              { bookingId: booking.id, merchantTxnId, gatewayOrderId },
+              userId,
+            );
+            throw new ConflictError("Payment already captured. Refreshing booking status.");
+          }
+          // Reuse active pending QR if an attempt is still in flight; otherwise issue fresh QR.
+          let canIssueFresh = false;
+          try {
+            sdkPayload = await this.reopenOrder(merchantTxnId, booking.id, amount);
+            canIssueFresh = true;
+          } catch (err) {
+            if (err instanceof ConflictError) {
+              return {
+                kind: "booking" as const,
+                gateway: "CASHFREE" as const,
+                bookingId: booking.id,
+                paymentId,
+                merchantTxnId,
+                gatewayOrderId,
+                cfPaymentId: cachedQr.cfPaymentId,
+                qrCode: cachedQr.qrCode,
+                channel: cachedQr.channel ?? ("qrcode" as const),
+                paymentUrl: cachedQr.paymentUrl ?? paymentUrl,
+                amount,
+                currency: "INR" as const,
+                expiresAt: latestHold.expiresAt,
+              };
+            }
+            throw err;
+          }
+          if (!canIssueFresh) {
+            sdkPayload = undefined;
+          }
+        }
+      } else {
+        const intent = await this.createCashfreeIntent(
+          {
+            bookingId: booking.id,
+            gateway: "CASHFREE",
+            paymentMode: "UPI",
+            redirectUrl: input.redirectUrl,
+          },
+          userId,
+        );
+        paymentId = intent.paymentId;
+        merchantTxnId = intent.merchantTxnId;
+        gatewayOrderId = intent.gatewayOrderId;
+        paymentUrl = intent.paymentUrl;
+        sdkPayload = intent.sdkPayload as Record<string, unknown> | undefined;
+        baseMeta = { paymentUrl: intent.paymentUrl };
+      }
+
+      const qr = await orchestrator.createOrderQrCode({
+        orderId: merchantTxnId,
+        paymentSessionId:
+          typeof sdkPayload?.paymentSessionId === "string"
+            ? sdkPayload.paymentSessionId
+            : undefined,
+        expectedCustomerId: booking.id,
+        expectedAmount: amount,
+        useTerminal: input.useTerminal,
+        clientDevice: input.clientDevice,
+        clientOs: input.clientOs,
+        clientBrowser: input.clientBrowser,
+      });
+
+      await prisma.payment.update({
+        where: { id: paymentId },
+        data: {
+          paymentMethod: "UPI_QR",
+          metadata: {
+            ...baseMeta,
+            upiQr: {
+              cfPaymentId: qr.cfPaymentId,
+              channel: qr.channel,
+              qrCode: qr.qrCode,
+              paymentUrl: qr.paymentUrl,
+              generatedAt: new Date().toISOString(),
+            },
+          } as any,
+        },
+      });
+
+      paymentLogger.info(
+        {
+          bookingId: booking.id,
+          paymentId,
+          merchantTxnId,
+          channel: qr.channel,
+          cfPaymentId: qr.cfPaymentId,
+        },
+        "Dynamic Cashfree UPI QR generated",
+      );
+
+      return {
+        kind: "booking" as const,
+        gateway: qr.gateway,
+        bookingId: booking.id,
+        paymentId,
+        merchantTxnId,
+        gatewayOrderId,
+        cfPaymentId: qr.cfPaymentId,
+        qrCode: qr.qrCode,
+        channel: qr.channel,
+        paymentUrl: qr.paymentUrl ?? paymentUrl,
+        sdkPayload,
+        amount,
+        currency: "INR" as const,
+        expiresAt: latestHold.expiresAt,
+      };
+    } finally {
+      await releaseLock(key, owner).catch(() =>
+        paymentLogger.warn("Could not release payment intent lock"),
+      );
+    }
   }
 
   public async createPaymentIntent(

@@ -51,6 +51,8 @@ declare const envSchema: z.ZodObject<{
     CASHFREE_CLIENT_SECRET: z.ZodOptional<z.ZodString>;
     CASHFREE_NOTIFY_URL: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"">, z.ZodString]>>;
     CASHFREE_RETURN_URL: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"">, z.ZodString]>>;
+    CASHFREE_TERMINAL_ID: z.ZodOptional<z.ZodCoercedNumber<unknown>>;
+    CASHFREE_TERMINAL_PHONE: z.ZodOptional<z.ZodString>;
     PAYMENT_HOLD_CUTOFF_SECONDS: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     CLOUDINARY_CLOUD_NAME: z.ZodOptional<z.ZodString>;
     CLOUDINARY_API_KEY: z.ZodOptional<z.ZodString>;
@@ -139,6 +141,8 @@ export declare const env: {
     CASHFREE_CLIENT_SECRET?: string | undefined;
     CASHFREE_NOTIFY_URL?: string | undefined;
     CASHFREE_RETURN_URL?: string | undefined;
+    CASHFREE_TERMINAL_ID?: number | undefined;
+    CASHFREE_TERMINAL_PHONE?: string | undefined;
     CLOUDINARY_CLOUD_NAME?: string | undefined;
     CLOUDINARY_API_KEY?: string | undefined;
     CLOUDINARY_API_SECRET?: string | undefined;

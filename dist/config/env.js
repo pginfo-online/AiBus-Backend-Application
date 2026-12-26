@@ -63,6 +63,8 @@ const envSchema = zod_1.z.object({
     CASHFREE_CLIENT_SECRET: zod_1.z.string().trim().optional(),
     CASHFREE_NOTIFY_URL: zod_1.z.union([zod_1.z.literal(''), zod_1.z.string().url().startsWith('https://')]).optional(),
     CASHFREE_RETURN_URL: zod_1.z.union([zod_1.z.literal(''), zod_1.z.string().url()]).optional(),
+    CASHFREE_TERMINAL_ID: zod_1.z.coerce.number().int().positive().optional(),
+    CASHFREE_TERMINAL_PHONE: zod_1.z.string().trim().regex(/^\d{10}$/).optional(),
     // Payment Orchestration & Smart Routing Defaults
     PAYMENT_HOLD_CUTOFF_SECONDS: zod_1.z.coerce.number().int().positive().default(90), // 90s cutoff before hold expiry
     // Cloudinary

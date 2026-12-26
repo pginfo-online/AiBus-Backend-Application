@@ -8,7 +8,7 @@ const node_crypto_1 = __importDefault(require("node:crypto"));
 const database_1 = require("../../infrastructure/database");
 const errors_1 = require("../../shared/errors");
 const logger_1 = require("../../infrastructure/logger");
-function idempotencyMiddleware(ttlHours = 24) {
+function idempotencyMiddleware(ttlHours = 24, { replayBody = true } = {}) {
     return async (req, res, next) => {
         const header = req.get("Idempotency-Key");
         if (!header || !["POST", "PUT", "PATCH"].includes(req.method))
@@ -30,7 +30,7 @@ function idempotencyMiddleware(ttlHours = 24) {
             if (existing && existing.requestHash !== requestHash)
                 throw new errors_1.ConflictError("Idempotency key was used for another request");
             if (existing &&
-                existing.status === "RESOLVED" &&
+                replayBody && existing.status === "RESOLVED" &&
                 existing.expiresAt > now) {
                 res.status(existing.responseCode || 200).json(existing.responseBody);
                 return;
@@ -77,7 +77,9 @@ function idempotencyMiddleware(ttlHours = 24) {
                         ? {
                             status: "RESOLVED",
                             responseCode: res.statusCode,
-                            responseBody: body,
+                            // Checkout sessions must be revalidated against the hold and Cashfree.
+                            // Keep the key and request hash, never cache the SDK token.
+                            responseBody: replayBody ? body : null,
                             expiresAt: new Date(Date.now() + ttlHours * 3600000),
                         }
                         : {

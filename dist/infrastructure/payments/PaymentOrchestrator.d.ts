@@ -39,6 +39,8 @@ export declare class PaymentOrchestrator {
      * Cashfree payment verification.
      */
     verifyPayment(gatewayHint: GatewayName, params: VerifyPaymentParams): Promise<PaymentVerificationResult>;
+    createOrderQrCode(params: import("./IPaymentGateway").CreateOrderQrParams): Promise<import("./IPaymentGateway").DynamicQrResult>;
+    fetchTerminalQrCodes(params?: import("./IPaymentGateway").StaticQrQueryParams): Promise<import("./IPaymentGateway").StaticQrCodeItem[]>;
     /**
      * Cashfree refund processing.
      */

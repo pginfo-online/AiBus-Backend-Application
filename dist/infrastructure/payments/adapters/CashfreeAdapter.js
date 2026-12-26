@@ -20,7 +20,6 @@ function gatewayJson(raw) {
 const node_crypto_1 = require("node:crypto");
 const zod_1 = require("zod");
 const env_1 = require("../../../config/env");
-const CASHFREE_CONSUMER_SDK_VERSION = "20801";
 function resolveCashfreeOrderPaymentMethods(mode) {
     switch (mode) {
         case "UPI":
@@ -78,55 +77,55 @@ function dedupeChoices(items) {
     }
     return out;
 }
-function standardCashfreeCatalog(environment, source = "catalog") {
-    const upi = [
-        { category: "UPI", code: "intent", displayName: "Pay via any UPI App", nick: "intent", group: "upi" },
-        { category: "UPI", code: "collect", displayName: "Enter UPI ID / VPA", nick: "collect", group: "upi" },
-        { category: "UPI", code: "qrcode", displayName: "Scan & Pay UPI QR", nick: "qrcode", group: "upi" },
-    ];
-    const cards = [
-        { category: "CARD", code: "card", displayName: "Credit / Debit Card (Visa, Mastercard, RuPay, Amex)", nick: "card", group: "card" },
-    ];
-    const wallets = [
-        { category: "WALLET", code: "phonepe", displayName: "PhonePe Wallet", nick: "phonepe", group: "wallet" },
-        { category: "WALLET", code: "paytm", displayName: "Paytm Wallet", nick: "paytm", group: "wallet" },
-        { category: "WALLET", code: "amazon", displayName: "Amazon Pay", nick: "amazon", group: "wallet" },
-        { category: "WALLET", code: "mobikwik", displayName: "MobiKwik", nick: "mobikwik", group: "wallet" },
-        { category: "WALLET", code: "freecharge", displayName: "Freecharge", nick: "freecharge", group: "wallet" },
-        { category: "WALLET", code: "airtel", displayName: "Airtel Money", nick: "airtel", group: "wallet" },
-    ];
-    const payLater = [
-        { category: "PAY_LATER", code: "lazypay", displayName: "LazyPay", nick: "lazypay", group: "pay_later" },
-        { category: "PAY_LATER", code: "simpl", displayName: "Simpl", nick: "simpl", group: "pay_later" },
-        { category: "PAY_LATER", code: "kotak", displayName: "Kotak PayLater", nick: "kotak", group: "pay_later" },
-    ];
-    return {
-        gateway: "CASHFREE",
-        environment,
-        source,
-        enabledModes: ["UPI", "CARD", "NETBANKING", "WALLET", "PAY_LATER"],
-        upi,
-        cards,
-        netbanking: [],
-        wallets,
-        payLater,
-        emi: [],
-    };
-}
 const id = zod_1.z.string().regex(/^[a-zA-Z0-9_-]{3,45}$/);
 const cfId = zod_1.z
     .union([zod_1.z.string().regex(/^\d+$/), zod_1.z.number().int().positive()])
     .transform(String);
 const money = zod_1.z.number().positive().multipleOf(0.01);
 const orderSchema = zod_1.z.object({
+    cf_order_id: cfId.optional(),
     order_id: id,
     order_amount: money,
     order_currency: zod_1.z.literal("INR"),
     order_status: zod_1.z.string(),
-    payment_session_id: zod_1.z.string().nullish(),
+    payment_session_id: zod_1.z.string().regex(/^\S+$/).nullish(),
     customer_details: zod_1.z.object({ customer_id: zod_1.z.string() }),
     order_tags: zod_1.z.record(zod_1.z.string(), zod_1.z.string()).nullish(),
 });
+const orderPayQrSchema = zod_1.z.object({
+    cf_payment_id: cfId,
+    channel: zod_1.z.string().optional(),
+    payment_method: zod_1.z.string().optional(),
+    payment_amount: money.optional(),
+    data: zod_1.z.object({
+        url: zod_1.z.string().nullish(),
+        payload: zod_1.z.object({
+            qrcode: zod_1.z.string().min(10),
+        }).passthrough(),
+    }),
+}).passthrough();
+const terminalTxQrSchema = zod_1.z.object({
+    cf_payment_id: cfId,
+    cf_order_id: cfId.optional(),
+    payment_amount: money.optional(),
+    payment_method: zod_1.z.string().optional(),
+    payment_url: zod_1.z.string().nullish(),
+    qrcode: zod_1.z.string().min(10),
+}).passthrough();
+const terminalStaticQrSchema = zod_1.z.object({
+    bank_name: zod_1.z.string().min(1),
+    qrcode: zod_1.z.string().min(10),
+    qrcode_content: zod_1.z.string().nullish(),
+    qrcode_status: zod_1.z.string().min(1),
+    vpa: zod_1.z.string().min(3),
+}).passthrough();
+function normalizeQrCodeImage(raw) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("data:image/") || trimmed.startsWith("https://")) {
+        return trimmed;
+    }
+    return `data:image/png;base64,${trimmed}`;
+}
 const paymentSchema = zod_1.z.object({
     order_id: id,
     cf_payment_id: cfId,
@@ -134,7 +133,7 @@ const paymentSchema = zod_1.z.object({
     payment_amount: money,
     payment_currency: zod_1.z.string(),
     payment_group: zod_1.z.string().nullish(),
-    is_captured: zod_1.z.boolean().optional(),
+    is_captured: zod_1.z.literal(true),
 });
 const refundSchema = zod_1.z.object({
     order_id: id,
@@ -183,7 +182,7 @@ class CashfreeAdapter {
     isConfigured() {
         return Boolean(env_1.env.CASHFREE_CLIENT_ID && env_1.env.CASHFREE_CLIENT_SECRET);
     }
-    async request(path, body, key) {
+    async request(path, body, key, opts) {
         if (!this.isConfigured())
             throw new Error("Cashfree is not configured");
         try {
@@ -191,7 +190,11 @@ class CashfreeAdapter {
                 url: path,
                 method: body ? "POST" : "GET",
                 data: body,
-                headers: key ? { "x-idempotency-key": requestKey(key) } : undefined,
+                params: opts?.params,
+                headers: {
+                    ...(key ? { "x-idempotency-key": requestKey(key) } : {}),
+                    ...(opts?.headers ?? {}),
+                },
             });
             return result.data;
         }
@@ -203,14 +206,11 @@ class CashfreeAdapter {
             const data = axios_1.default.isAxiosError(err) ? err.response?.data : undefined;
             const cfCode = typeof data?.code === "string" ? data.code.slice(0, 80) : undefined;
             const cfType = typeof data?.type === "string" ? data.type.slice(0, 80) : undefined;
-            const cfMessage = typeof data?.message === "string"
-                ? data.message.slice(0, 240)
-                : undefined;
             if (status) {
-                this.cfLogger.error({ status, path, cfCode, cfType, cfMessage }, "Cashfree API request rejected");
+                this.cfLogger.error({ status, path, cfCode, cfType }, "Cashfree API request rejected");
             }
             if (status === 400 || status === 422) {
-                throw new errors_1.ProviderError("Cashfree", cfMessage || `Cashfree rejected the request (${status})`);
+                throw new errors_1.ProviderError("Cashfree", `Cashfree rejected the request (${status})`);
             }
             throw new Error("Cashfree request failed (" + (status ?? "transport") + ")");
         }
@@ -324,175 +324,178 @@ class CashfreeAdapter {
         };
     }
     async getPaymentOptions(params = {}) {
-        const isLive = env_1.env.CASHFREE_URL === "https://api.cashfree.com";
-        const environment = isLive ? "production" : "sandbox";
-        const upi = [];
-        const cards = [];
-        const netbanking = [];
-        const wallets = [];
-        const payLater = [];
-        const emi = [];
-        let hasSessionData = false;
-        let hasEligibilityData = false;
-        const addModeRows = (category, target, rows) => {
-            if (!Array.isArray(rows))
-                return;
-            for (const row of rows) {
-                if (row && typeof row === "object" && !Array.isArray(row)) {
-                    const parsed = normalizeChoice(category, row);
-                    if (parsed)
-                        target.push(parsed);
-                }
-            }
+        const result = {
+            gateway: this.gatewayName,
+            environment: env_1.env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox",
+            source: "catalog",
+            enabledModes: [], upi: [], cards: [], netbanking: [], wallets: [], payLater: [], emi: [],
         };
-        if (params.paymentSessionId && params.paymentSessionId.trim().length >= 8) {
-            try {
-                const consumerBase = isLive
-                    ? "https://receiver.cashfree.com/pgnextgenconsumer"
-                    : "https://sandbox.cashfree.com/pgnextgenconsumer";
-                const resp = await axios_1.default.get(`${consumerBase}/order/external/android/config`, {
-                    params: {
-                        token: params.paymentSessionId.trim(),
-                        version: CASHFREE_CONSUMER_SDK_VERSION,
-                        platform: "Android",
-                    },
-                    timeout: 3500,
-                    maxRedirects: 0,
-                    maxContentLength: 512 * 1024,
-                });
-                const modes = resp.data?.paymentModes;
-                if (modes && typeof modes === "object") {
-                    hasSessionData = true;
-                    addModeRows("CARD", cards, modes.CARD);
-                    addModeRows("UPI", upi, modes.UPI);
-                    addModeRows("NB" in modes ? "NETBANKING" : "NETBANKING", netbanking, modes.NB);
-                    addModeRows("WALLET", wallets, modes.WALLET);
-                    addModeRows("PAY_LATER", payLater, modes.PAY_LATER);
-                    addModeRows("EMI", emi, modes.EMI);
+        if (!this.isConfigured() || !params.amount || params.amount < 1)
+            return result;
+        const groups = new Map([
+            ["upi", "UPI"], ["credit_card", "CARD"], ["debit_card", "CARD"],
+            ["prepaid_card", "CARD"], ["netbanking", "NETBANKING"], ["wallet", "WALLET"],
+            ["paylater", "PAY_LATER"], ["credit_card_emi", "EMI"], ["debit_card_emi", "EMI"],
+            ["cardless_emi", "EMI"],
+        ]);
+        const choices = {
+            UPI: result.upi, CARD: result.cards, NETBANKING: result.netbanking,
+            WALLET: result.wallets, PAY_LATER: result.payLater, EMI: result.emi,
+        };
+        try {
+            const raw = await this.request("/eligibility/payment_methods", {
+                queries: {
+                    amount: params.amount,
+                    ...(params.customerId && params.customerPhone ? {
+                        customer_details: { customer_id: params.customerId, customer_phone: params.customerPhone },
+                    } : {}),
+                },
+            });
+            if (!Array.isArray(raw))
+                return result;
+            result.source = "cashfree_eligibility";
+            for (const entry of raw) {
+                const category = groups.get(entry?.entity_value);
+                if (!category || entry.eligibility !== true)
+                    continue;
+                const methods = entry.entity_details?.payment_method_details;
+                if (!Array.isArray(methods))
+                    continue;
+                for (const method of methods) {
+                    if (method?.eligibility !== true)
+                        continue;
+                    const choice = normalizeChoice(category, method);
+                    if (choice)
+                        choices[category].push(choice);
                 }
             }
-            catch (err) {
-                this.cfLogger.debug({ err: err instanceof Error ? err.message : "unknown" }, "Cashfree session config fetch skipped");
+            for (const category of Object.keys(choices)) {
+                const rows = choices[category];
+                if (!rows.length)
+                    continue;
+                result.enabledModes.push(category);
+                rows.splice(0, rows.length, ...dedupeChoices(rows));
             }
         }
-        const eligibleTypes = new Set();
-        if (this.isConfigured() && params.amount && Number.isFinite(params.amount) && params.amount >= 1) {
-            try {
-                const phone = (params.customerPhone ?? "9999999999")
-                    .replace(/\D/g, "")
-                    .replace(/^91(?=\d{10}$)/, "");
-                const cleanPhone = /^\d{10}$/.test(phone) ? phone : "9999999999";
-                const raw = await this.request("/eligibility/payment_methods", {
-                    queries: {
-                        amount: Number(params.amount),
-                        customer_details: {
-                            customer_id: params.customerId || "aibus_guest",
-                            customer_phone: cleanPhone,
-                        },
-                    },
-                });
-                const items = Array.isArray(raw)
-                    ? raw
-                    : Array.isArray(raw?.eligibility)
-                        ? raw.eligibility
-                        : Array.isArray(raw?.eligible_payment_methods)
-                            ? raw.eligible_payment_methods
-                            : [];
-                if (items.length > 0) {
-                    hasEligibilityData = true;
-                    for (const entry of items) {
-                        if (!entry || typeof entry !== "object")
-                            continue;
-                        const rec = entry;
-                        const rawType = String(rec.payment_method_type ?? rec.payment_mode ?? rec.type ?? "").toLowerCase();
-                        if (rawType.includes("upi"))
-                            eligibleTypes.add("UPI");
-                        else if (rawType.includes("cardless") || rawType.includes("paylater") || rawType.includes("pay_later"))
-                            eligibleTypes.add("PAY_LATER");
-                        else if (rawType.includes("emi"))
-                            eligibleTypes.add("EMI");
-                        else if (rawType.includes("card"))
-                            eligibleTypes.add("CARD");
-                        else if (rawType.includes("netbanking") || rawType === "nb")
-                            eligibleTypes.add("NETBANKING");
-                        else if (rawType.includes("wallet") || rawType === "app")
-                            eligibleTypes.add("WALLET");
-                        const entityDetails = rec.entity_details ?? rec.eligibility_details;
-                        if (Array.isArray(entityDetails)) {
-                            const cat = rawType.includes("upi")
-                                ? "UPI"
-                                : rawType.includes("paylater") || rawType.includes("pay_later") || rawType.includes("cardless")
-                                    ? "PAY_LATER"
-                                    : rawType.includes("emi")
-                                        ? "EMI"
-                                        : rawType.includes("netbanking") || rawType === "nb"
-                                            ? "NETBANKING"
-                                            : rawType.includes("wallet") || rawType === "app"
-                                                ? "WALLET"
-                                                : rawType.includes("card")
-                                                    ? "CARD"
-                                                    : null;
-                            if (cat) {
-                                const target = cat === "UPI"
-                                    ? upi
-                                    : cat === "CARD"
-                                        ? cards
-                                        : cat === "NETBANKING"
-                                            ? netbanking
-                                            : cat === "WALLET"
-                                                ? wallets
-                                                : cat === "PAY_LATER"
-                                                    ? payLater
-                                                    : emi;
-                                addModeRows(cat, target, entityDetails);
-                            }
-                        }
-                    }
-                }
-            }
-            catch (err) {
-                this.cfLogger.debug({ err: err instanceof Error ? err.message : "unknown" }, "Cashfree eligibility check skipped");
-            }
+        catch {
+            // Only show shortcuts backed by eligibility. Hosted checkout remains available.
+            this.cfLogger.warn("Cashfree eligibility unavailable");
         }
-        const fallback = standardCashfreeCatalog(environment);
-        const dedupedUpi = dedupeChoices(upi.length > 0 ? upi : fallback.upi);
-        const dedupedCards = dedupeChoices(cards.length > 0 ? cards : fallback.cards);
-        const dedupedNb = dedupeChoices(netbanking);
-        const dedupedWallets = dedupeChoices(wallets.length > 0 ? wallets : hasSessionData ? [] : fallback.wallets);
-        const dedupedPayLater = dedupeChoices(payLater.length > 0 ? payLater : hasSessionData ? [] : fallback.payLater);
-        const dedupedEmi = dedupeChoices(emi);
-        const enabledSet = new Set(eligibleTypes);
-        if (dedupedUpi.length > 0)
-            enabledSet.add("UPI");
-        if (dedupedCards.length > 0)
-            enabledSet.add("CARD");
-        if (dedupedNb.length > 0 || !hasSessionData)
-            enabledSet.add("NETBANKING");
-        if (dedupedWallets.length > 0)
-            enabledSet.add("WALLET");
-        if (dedupedPayLater.length > 0)
-            enabledSet.add("PAY_LATER");
-        if (dedupedEmi.length > 0)
-            enabledSet.add("EMI");
-        const source = hasSessionData && hasEligibilityData
-            ? "cashfree_hybrid"
-            : hasSessionData
-                ? "cashfree_session"
-                : hasEligibilityData
-                    ? "cashfree_eligibility"
-                    : "catalog";
+        return result;
+    }
+    async resumeSession(orderId, bookingId, amount) {
+        const path = "/orders/" + id.parse(orderId);
+        try {
+            const order = orderSchema.parse(await this.request(path));
+            if (order.order_id !== orderId || order.customer_details.customer_id !== bookingId ||
+                order.order_amount !== amount || order.order_status !== "ACTIVE" || !order.payment_session_id) {
+                throw new errors_1.ConflictError("Checkout unavailable. Check the latest payment status.");
+            }
+            // ACTIVE can still have an outstanding bank request. Never invite a second debit.
+            const attempts = zod_1.z.array(zod_1.z.object({ order_id: id, payment_status: zod_1.z.string() }))
+                .parse(await this.request(path + "/payments"));
+            if (attempts.some(a => a.order_id !== orderId ||
+                !["FAILED", "USER_DROPPED", "CANCELLED", "VOID"].includes(a.payment_status))) {
+                throw new errors_1.ConflictError("Payment is still being verified. Check status before trying again.");
+            }
+            return {
+                orderId,
+                paymentSessionId: order.payment_session_id,
+                environment: env_1.env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox",
+            };
+        }
+        catch (error) {
+            if (error instanceof errors_1.ConflictError)
+                throw error;
+            throw new errors_1.ProviderUnavailableError("Cashfree");
+        }
+    }
+    async createOrderQrCode(params) {
+        const orderId = id.parse(params.orderId);
+        const order = orderSchema.parse(await this.request("/orders/" + orderId));
+        if (order.order_id !== orderId ||
+            (params.expectedCustomerId && order.customer_details.customer_id !== params.expectedCustomerId) ||
+            (params.expectedAmount !== undefined && order.order_amount !== params.expectedAmount)) {
+            throw new Error("Order binding mismatch");
+        }
+        if (order.order_status === "PAID") {
+            throw new errors_1.ConflictError("Payment already captured for this order.");
+        }
+        if (order.order_status !== "ACTIVE" || !order.payment_session_id) {
+            throw new errors_1.ConflictError("Checkout unavailable. Check the latest payment status.");
+        }
+        const terminalId = params.cfTerminalId ?? env_1.env.CASHFREE_TERMINAL_ID;
+        const terminalPhone = params.terminalPhoneNo ?? env_1.env.CASHFREE_TERMINAL_PHONE;
+        if (params.useTerminal && (terminalId || terminalPhone)) {
+            const cfOrderId = params.cfOrderId ?? order.cf_order_id;
+            if (!cfOrderId) {
+                throw new errors_1.ValidationError("Cashfree order ID unavailable for terminal QR generation");
+            }
+            const terminalRes = terminalTxQrSchema.parse(await this.request("/terminal/transactions", {
+                cf_order_id: Number(cfOrderId) || cfOrderId,
+                ...(terminalId ? { cf_terminal_id: terminalId } : {}),
+                ...(terminalPhone ? { terminal_phone_no: terminalPhone } : {}),
+                payment_method: "QR_CODE",
+                add_invoice: false,
+            }));
+            return {
+                gateway: this.gatewayName,
+                orderId,
+                cfPaymentId: terminalRes.cf_payment_id,
+                cfOrderId: terminalRes.cf_order_id ?? cfOrderId,
+                channel: "terminal_qr",
+                qrCode: normalizeQrCodeImage(terminalRes.qrcode),
+                paymentUrl: terminalRes.payment_url ?? undefined,
+                paymentAmount: terminalRes.payment_amount ?? order.order_amount,
+            };
+        }
+        const sessionId = params.paymentSessionId || order.payment_session_id;
+        const headers = {};
+        if (params.clientDevice)
+            headers["x-client-device"] = params.clientDevice;
+        if (params.clientOs)
+            headers["x-client-os"] = params.clientOs.slice(0, 40);
+        if (params.clientBrowser)
+            headers["x-client-browser"] = params.clientBrowser.slice(0, 40);
+        const qrRes = orderPayQrSchema.parse(await this.request("/orders/sessions", {
+            payment_session_id: sessionId,
+            payment_method: {
+                upi: {
+                    channel: "qrcode",
+                },
+            },
+        }, undefined, Object.keys(headers).length ? { headers } : undefined));
         return {
             gateway: this.gatewayName,
-            environment,
-            source,
-            enabledModes: Array.from(enabledSet),
-            upi: dedupedUpi,
-            cards: dedupedCards,
-            netbanking: dedupedNb,
-            wallets: dedupedWallets,
-            payLater: dedupedPayLater,
-            emi: dedupedEmi,
+            orderId,
+            cfPaymentId: qrRes.cf_payment_id,
+            cfOrderId: order.cf_order_id,
+            channel: "qrcode",
+            qrCode: normalizeQrCodeImage(qrRes.data.payload.qrcode),
+            paymentUrl: qrRes.data.url ?? undefined,
+            paymentAmount: qrRes.payment_amount ?? order.order_amount,
         };
+    }
+    async fetchTerminalQrCodes(params = {}) {
+        const cfTerminalId = params.cfTerminalId ?? env_1.env.CASHFREE_TERMINAL_ID;
+        const terminalPhoneNo = params.terminalPhoneNo ?? env_1.env.CASHFREE_TERMINAL_PHONE;
+        if (!cfTerminalId && !terminalPhoneNo) {
+            throw new errors_1.ValidationError("Cashfree terminal configuration is not enabled");
+        }
+        const query = {};
+        if (cfTerminalId)
+            query.cf_terminal_id = cfTerminalId;
+        else if (terminalPhoneNo)
+            query.terminal_phone_no = terminalPhoneNo;
+        const raw = await this.request("/terminal/qrcodes", undefined, undefined, { params: query });
+        const rows = zod_1.z.array(terminalStaticQrSchema).parse(raw);
+        return rows.map((row) => ({
+            bankName: row.bank_name,
+            qrCode: normalizeQrCodeImage(row.qrcode),
+            qrCodeContent: row.qrcode_content ?? undefined,
+            qrCodeStatus: row.qrcode_status,
+            vpa: row.vpa,
+        }));
     }
     async verifyPayment(p) {
         const orderId = id.parse(p.merchantTxnId);
@@ -521,12 +524,12 @@ class CashfreeAdapter {
                     ? "FAILED"
                     : "PENDING",
             };
-        const attempts = zod_1.z
-            .array(paymentSchema)
-            .parse(await this.request(path + "/payments"));
-        const payment = attempts.find((a) => a.order_id === orderId &&
+        // An incomplete failed attempt must not invalidate another successful capture.
+        const attempts = zod_1.z.array(zod_1.z.unknown()).parse(await this.request(path + "/payments"));
+        const payment = attempts.map(row => paymentSchema.safeParse(row).data).find((a) => a &&
+            a.order_id === orderId &&
             a.payment_status === "SUCCESS" &&
-            a.is_captured !== false &&
+            a.is_captured &&
             a.payment_currency === "INR" &&
             a.payment_amount === order.order_amount &&
             (!p.gatewayPaymentId || a.cf_payment_id === p.gatewayPaymentId));
@@ -622,6 +625,7 @@ class CashfreeAdapter {
                     merchantTxnId: ref.order_id,
                     gatewayOrderId: ref.order_id,
                     gatewayPaymentId: ref.cf_payment_id,
+                    gatewayRefundId: ref.cf_refund_id,
                     amount: ref.refund_amount,
                     status: normalizedStatus,
                 };

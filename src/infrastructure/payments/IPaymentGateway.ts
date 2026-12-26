@@ -123,6 +123,44 @@ export interface WebhookEventNormalized {
   rawPayload: unknown;
 }
 
+export interface CreateOrderQrParams {
+  orderId: string;
+  paymentSessionId?: string;
+  cfOrderId?: string;
+  expectedCustomerId?: string;
+  expectedAmount?: number;
+  useTerminal?: boolean;
+  cfTerminalId?: number;
+  terminalPhoneNo?: string;
+  clientDevice?: 'desktop' | 'mobile';
+  clientOs?: string;
+  clientBrowser?: string;
+}
+
+export interface DynamicQrResult {
+  gateway: GatewayName;
+  orderId: string;
+  cfPaymentId?: string;
+  cfOrderId?: string;
+  channel: 'qrcode' | 'terminal_qr';
+  qrCode: string;
+  paymentUrl?: string;
+  paymentAmount?: number;
+}
+
+export interface StaticQrQueryParams {
+  cfTerminalId?: number;
+  terminalPhoneNo?: string;
+}
+
+export interface StaticQrCodeItem {
+  bankName: string;
+  qrCode: string;
+  qrCodeContent?: string;
+  qrCodeStatus: string;
+  vpa: string;
+}
+
 export interface IPaymentGateway {
   readonly gatewayName: GatewayName;
   isConfigured(): boolean;
@@ -132,6 +170,8 @@ export interface IPaymentGateway {
     paymentSessionId: string;
     environment: "sandbox" | "production";
   }>;
+  createOrderQrCode?(params: CreateOrderQrParams): Promise<DynamicQrResult>;
+  fetchTerminalQrCodes?(params?: StaticQrQueryParams): Promise<StaticQrCodeItem[]>;
   verifyPayment(params: VerifyPaymentParams): Promise<PaymentVerificationResult>;
   processRefund(params: ProcessRefundParams): Promise<RefundResult>;
   verifyWebhookSignature(rawBody: string, headers: Record<string, string | string[] | undefined>): boolean;

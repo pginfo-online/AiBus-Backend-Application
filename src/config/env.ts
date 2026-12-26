@@ -68,6 +68,8 @@ const envSchema = z.object({
   CASHFREE_CLIENT_SECRET: z.string().trim().optional(),
   CASHFREE_NOTIFY_URL: z.union([z.literal(''), z.string().url().startsWith('https://')]).optional(),
   CASHFREE_RETURN_URL: z.union([z.literal(''), z.string().url()]).optional(),
+  CASHFREE_TERMINAL_ID: z.coerce.number().int().positive().optional(),
+  CASHFREE_TERMINAL_PHONE: z.string().trim().regex(/^\d{10}$/).optional(),
 
   // Payment Orchestration & Smart Routing Defaults
   PAYMENT_HOLD_CUTOFF_SECONDS: z.coerce.number().int().positive().default(90), // 90s cutoff before hold expiry

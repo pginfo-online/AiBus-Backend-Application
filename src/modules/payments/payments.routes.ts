@@ -6,6 +6,7 @@ import { validate, optionalAuth, authenticate, idempotencyMiddleware } from '../
 import { AgentStaffRole } from '@prisma/client';
 import { requireAgentContext, requireAgentKycApproved, requireAgentRoles } from '../agents/agents.middleware';
 import {
+  createDynamicQrSchema,
   createPaymentIntentSchema,
   paymentOptionsQuerySchema,
   verifyPaymentSchema,
@@ -28,6 +29,21 @@ paymentsRouter.get(
   optionalAuth,
   validate({ query: paymentOptionsQuerySchema }),
   controller.getPaymentOptions
+);
+
+paymentsRouter.get(
+  '/qr/static',
+  cashfreeEnvironment,
+  optionalAuth,
+  controller.getStaticQrCodes
+);
+
+paymentsRouter.post(
+  '/qr',
+  cashfreeEnvironment,
+  optionalAuth,
+  validate({ body: createDynamicQrSchema }),
+  controller.createDynamicQr
 );
 
 // B2B Agent Wallet Payment — requires authenticated approved agent context

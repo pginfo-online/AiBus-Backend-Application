@@ -318,17 +318,31 @@ export declare class BookingsService {
             cancelledAt: Date | null;
         };
         paymentIntent: {
-            paymentOptions?: import("../../infrastructure/payments").PaymentOptionsResult | undefined;
             paymentId: string;
             merchantTxnId: string;
             amount: number;
             currency: string;
             gateway: string;
             expiresAt: Date;
-            paymentUrl: any;
-            upiIntentUrl: any;
-            gatewayOrderId: string | null;
-            sdkPayload: any;
+            paymentUrl: string;
+            gatewayOrderId: string;
+            sdkPayload: {
+                orderId: string;
+                paymentSessionId: string;
+                environment: "sandbox" | "production";
+            };
+            upiIntentUrl?: undefined;
+        } | {
+            paymentId: string;
+            expiresAt: Date;
+            merchantTxnId: string;
+            amount: number;
+            currency: string;
+            gateway: "CASHFREE";
+            paymentUrl: string | undefined;
+            upiIntentUrl: string | undefined;
+            gatewayOrderId: string;
+            sdkPayload: Record<string, unknown> | undefined;
         };
         confirmed?: undefined;
     }>;

@@ -1,27 +1,94 @@
-import { CreatePaymentIntentInput, PaymentOptionsQueryInput, VerifyPaymentInput } from "./payments.validation";
+import { CreateDynamicQrInput, CreatePaymentIntentInput, PaymentOptionsQueryInput, VerifyPaymentInput } from "./payments.validation";
 export declare class PaymentsService {
     private static instance;
     private bookingsService;
     private constructor();
     static getInstance(): PaymentsService;
     getPaymentOptions(input: PaymentOptionsQueryInput, userId?: string): Promise<import("../../infrastructure/payments").PaymentOptionsResult>;
-    private safePaymentOptions;
+    getStaticTerminalQrCodes(): Promise<{
+        configured: boolean;
+        qrCodes: readonly [];
+    } | {
+        configured: boolean;
+        qrCodes: import("../../infrastructure/payments").StaticQrCodeItem[];
+    }>;
+    createDynamicQr(input: CreateDynamicQrInput, userId?: string): Promise<{
+        kind: "wallet";
+        gateway: "CASHFREE";
+        merchantTxnId: string;
+        gatewayOrderId: string;
+        cfPaymentId: string | undefined;
+        qrCode: string;
+        channel: "qrcode" | "terminal_qr";
+        paymentUrl: string | undefined;
+        amount: number;
+        currency: "INR";
+        bookingId?: undefined;
+        paymentId?: undefined;
+        expiresAt?: undefined;
+        sdkPayload?: undefined;
+    } | {
+        kind: "booking";
+        gateway: "CASHFREE";
+        bookingId: string;
+        paymentId: string;
+        merchantTxnId: string;
+        gatewayOrderId: string;
+        cfPaymentId: string | undefined;
+        qrCode: string;
+        channel: "qrcode" | "terminal_qr";
+        paymentUrl: string;
+        amount: number;
+        currency: "INR";
+        expiresAt: Date;
+        sdkPayload?: undefined;
+    } | {
+        kind: "booking";
+        gateway: "CASHFREE";
+        bookingId: string;
+        paymentId: string;
+        merchantTxnId: string;
+        gatewayOrderId: string;
+        cfPaymentId: string | undefined;
+        qrCode: string;
+        channel: "qrcode" | "terminal_qr";
+        paymentUrl: string | undefined;
+        sdkPayload: Record<string, unknown> | undefined;
+        amount: number;
+        currency: "INR";
+        expiresAt: Date;
+    }>;
     createPaymentIntent(input: CreatePaymentIntentInput, userId?: string, resume?: {
         merchantTxnId: string;
         gatewayOrderId: string;
     }): Promise<{
-        paymentOptions?: import("../../infrastructure/payments").PaymentOptionsResult | undefined;
         paymentId: string;
         merchantTxnId: string;
         amount: number;
         currency: string;
         gateway: string;
         expiresAt: Date;
-        paymentUrl: any;
-        upiIntentUrl: any;
-        gatewayOrderId: string | null;
-        sdkPayload: any;
+        paymentUrl: string;
+        gatewayOrderId: string;
+        sdkPayload: {
+            orderId: string;
+            paymentSessionId: string;
+            environment: "sandbox" | "production";
+        };
+        upiIntentUrl?: undefined;
+    } | {
+        paymentId: string;
+        expiresAt: Date;
+        merchantTxnId: string;
+        amount: number;
+        currency: string;
+        gateway: "CASHFREE";
+        paymentUrl: string | undefined;
+        upiIntentUrl: string | undefined;
+        gatewayOrderId: string;
+        sdkPayload: Record<string, unknown> | undefined;
     }>;
+    private reopenOrder;
     private createCashfreeIntent;
     private recordFailure;
     verifyPayment(input: VerifyPaymentInput, userId?: string, fromWebhook?: boolean, options?: {
@@ -206,6 +273,8 @@ export declare class PaymentsService {
     handleCashfreeWebhook(rawBody: string, headers: Record<string, string | string[] | undefined>): Promise<{
         status: string;
     }>;
+    processCashfreeReceipt(id: string): Promise<void>;
+    private reconcileCashfreeCapture;
     /**
      * B2B Agent Wallet Debit Payment
      * Deducts net fare (grossFare - commissionAmt) from agent wallet with optimistic concurrency,
