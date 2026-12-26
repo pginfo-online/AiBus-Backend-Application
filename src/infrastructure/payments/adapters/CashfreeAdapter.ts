@@ -1,4 +1,4 @@
-import { ProviderError, ValidationError } from "../../../shared/errors";
+import { ConflictError, ProviderError, ProviderUnavailableError, ValidationError } from "../../../shared/errors";
 import { logger } from "../../logger";
 import axios from "axios";
 import { parse as parseJson } from "lossless-json";
@@ -35,7 +35,7 @@ import type {
   WebhookEventNormalized,
 } from "../IPaymentGateway";
 
-const CASHFREE_CONSUMER_SDK_VERSION = "20801";
+
 
 export function resolveCashfreeOrderPaymentMethods(
   mode?: PaymentMethodType,
@@ -105,45 +105,6 @@ function dedupeChoices(items: PaymentOptionChoice[]): PaymentOptionChoice[] {
   return out;
 }
 
-function standardCashfreeCatalog(
-  environment: "sandbox" | "production",
-  source: PaymentOptionsResult["source"] = "catalog",
-): PaymentOptionsResult {
-  const upi: PaymentOptionChoice[] = [
-    { category: "UPI", code: "intent", displayName: "Pay via any UPI App", nick: "intent", group: "upi" },
-    { category: "UPI", code: "collect", displayName: "Enter UPI ID / VPA", nick: "collect", group: "upi" },
-    { category: "UPI", code: "qrcode", displayName: "Scan & Pay UPI QR", nick: "qrcode", group: "upi" },
-  ];
-  const cards: PaymentOptionChoice[] = [
-    { category: "CARD", code: "card", displayName: "Credit / Debit Card (Visa, Mastercard, RuPay, Amex)", nick: "card", group: "card" },
-  ];
-  const wallets: PaymentOptionChoice[] = [
-    { category: "WALLET", code: "phonepe", displayName: "PhonePe Wallet", nick: "phonepe", group: "wallet" },
-    { category: "WALLET", code: "paytm", displayName: "Paytm Wallet", nick: "paytm", group: "wallet" },
-    { category: "WALLET", code: "amazon", displayName: "Amazon Pay", nick: "amazon", group: "wallet" },
-    { category: "WALLET", code: "mobikwik", displayName: "MobiKwik", nick: "mobikwik", group: "wallet" },
-    { category: "WALLET", code: "freecharge", displayName: "Freecharge", nick: "freecharge", group: "wallet" },
-    { category: "WALLET", code: "airtel", displayName: "Airtel Money", nick: "airtel", group: "wallet" },
-  ];
-  const payLater: PaymentOptionChoice[] = [
-    { category: "PAY_LATER", code: "lazypay", displayName: "LazyPay", nick: "lazypay", group: "pay_later" },
-    { category: "PAY_LATER", code: "simpl", displayName: "Simpl", nick: "simpl", group: "pay_later" },
-    { category: "PAY_LATER", code: "kotak", displayName: "Kotak PayLater", nick: "kotak", group: "pay_later" },
-  ];
-  return {
-    gateway: "CASHFREE",
-    environment,
-    source,
-    enabledModes: ["UPI", "CARD", "NETBANKING", "WALLET", "PAY_LATER"],
-    upi,
-    cards,
-    netbanking: [],
-    wallets,
-    payLater,
-    emi: [],
-  };
-}
-
 const id = z.string().regex(/^[a-zA-Z0-9_-]{3,45}$/);
 const cfId = z
   .union([z.string().regex(/^\d+$/), z.number().int().positive()])
@@ -154,7 +115,7 @@ const orderSchema = z.object({
   order_amount: money,
   order_currency: z.literal("INR"),
   order_status: z.string(),
-  payment_session_id: z.string().nullish(),
+  payment_session_id: z.string().regex(/^\S+$/).nullish(),
   customer_details: z.object({ customer_id: z.string() }),
   order_tags: z.record(z.string(), z.string()).nullish(),
 });
@@ -165,7 +126,7 @@ const paymentSchema = z.object({
   payment_amount: money,
   payment_currency: z.string(),
   payment_group: z.string().nullish(),
-  is_captured: z.boolean().optional(),
+  is_captured: z.literal(true),
 });
 const refundSchema = z.object({
   order_id: id,
@@ -236,20 +197,16 @@ export class CashfreeAdapter implements IPaymentGateway {
         typeof data?.code === "string" ? data.code.slice(0, 80) : undefined;
       const cfType =
         typeof data?.type === "string" ? data.type.slice(0, 80) : undefined;
-      const cfMessage =
-        typeof data?.message === "string"
-          ? data.message.slice(0, 240)
-          : undefined;
       if (status) {
         this.cfLogger.error(
-          { status, path, cfCode, cfType, cfMessage },
+          { status, path, cfCode, cfType },
           "Cashfree API request rejected",
         );
       }
       if (status === 400 || status === 422) {
         throw new ProviderError(
           "Cashfree",
-          cfMessage || `Cashfree rejected the request (${status})`,
+          `Cashfree rejected the request (${status})`,
         );
       }
       throw new Error(
@@ -385,188 +342,83 @@ export class CashfreeAdapter implements IPaymentGateway {
     };
   }
 
-  async getPaymentOptions(
-    params: PaymentOptionsParams = {},
-  ): Promise<PaymentOptionsResult> {
-    const isLive = env.CASHFREE_URL === "https://api.cashfree.com";
-    const environment: "sandbox" | "production" = isLive ? "production" : "sandbox";
-    const upi: PaymentOptionChoice[] = [];
-    const cards: PaymentOptionChoice[] = [];
-    const netbanking: PaymentOptionChoice[] = [];
-    const wallets: PaymentOptionChoice[] = [];
-    const payLater: PaymentOptionChoice[] = [];
-    const emi: PaymentOptionChoice[] = [];
-    let hasSessionData = false;
-    let hasEligibilityData = false;
-
-    const addModeRows = (
-      category: PaymentMethodCategory,
-      target: PaymentOptionChoice[],
-      rows: unknown,
-    ) => {
-      if (!Array.isArray(rows)) return;
-      for (const row of rows) {
-        if (row && typeof row === "object" && !Array.isArray(row)) {
-          const parsed = normalizeChoice(category, row as Record<string, unknown>);
-          if (parsed) target.push(parsed);
-        }
-      }
-    };
-
-    if (params.paymentSessionId && params.paymentSessionId.trim().length >= 8) {
-      try {
-        const consumerBase = isLive
-          ? "https://receiver.cashfree.com/pgnextgenconsumer"
-          : "https://sandbox.cashfree.com/pgnextgenconsumer";
-        const resp = await axios.get(`${consumerBase}/order/external/android/config`, {
-          params: {
-            token: params.paymentSessionId.trim(),
-            version: CASHFREE_CONSUMER_SDK_VERSION,
-            platform: "Android",
-          },
-          timeout: 3500,
-          maxRedirects: 0,
-          maxContentLength: 512 * 1024,
-        });
-        const modes = resp.data?.paymentModes;
-        if (modes && typeof modes === "object") {
-          hasSessionData = true;
-          addModeRows("CARD", cards, modes.CARD);
-          addModeRows("UPI", upi, modes.UPI);
-          addModeRows("NB" in modes ? "NETBANKING" : "NETBANKING", netbanking, modes.NB);
-          addModeRows("WALLET", wallets, modes.WALLET);
-          addModeRows("PAY_LATER", payLater, modes.PAY_LATER);
-          addModeRows("EMI", emi, modes.EMI);
-        }
-      } catch (err) {
-        this.cfLogger.debug(
-          { err: err instanceof Error ? err.message : "unknown" },
-          "Cashfree session config fetch skipped",
-        );
-      }
-    }
-
-    const eligibleTypes = new Set<PaymentMethodCategory>();
-    if (this.isConfigured() && params.amount && Number.isFinite(params.amount) && params.amount >= 1) {
-      try {
-        const phone = (params.customerPhone ?? "9999999999")
-          .replace(/\D/g, "")
-          .replace(/^91(?=\d{10}$)/, "");
-        const cleanPhone = /^\d{10}$/.test(phone) ? phone : "9999999999";
-        const raw = await this.request("/eligibility/payment_methods", {
-          queries: {
-            amount: Number(params.amount),
-            customer_details: {
-              customer_id: params.customerId || "aibus_guest",
-              customer_phone: cleanPhone,
-            },
-          },
-        });
-        const items: unknown[] = Array.isArray(raw)
-          ? raw
-          : Array.isArray((raw as Record<string, unknown>)?.eligibility)
-            ? ((raw as Record<string, unknown>).eligibility as unknown[])
-            : Array.isArray((raw as Record<string, unknown>)?.eligible_payment_methods)
-              ? ((raw as Record<string, unknown>).eligible_payment_methods as unknown[])
-              : [];
-        if (items.length > 0) {
-          hasEligibilityData = true;
-          for (const entry of items) {
-            if (!entry || typeof entry !== "object") continue;
-            const rec = entry as Record<string, unknown>;
-            const rawType = String(
-              rec.payment_method_type ?? rec.payment_mode ?? rec.type ?? "",
-            ).toLowerCase();
-            if (rawType.includes("upi")) eligibleTypes.add("UPI");
-            else if (rawType.includes("cardless") || rawType.includes("paylater") || rawType.includes("pay_later"))
-              eligibleTypes.add("PAY_LATER");
-            else if (rawType.includes("emi")) eligibleTypes.add("EMI");
-            else if (rawType.includes("card")) eligibleTypes.add("CARD");
-            else if (rawType.includes("netbanking") || rawType === "nb") eligibleTypes.add("NETBANKING");
-            else if (rawType.includes("wallet") || rawType === "app") eligibleTypes.add("WALLET");
-
-            const entityDetails = rec.entity_details ?? rec.eligibility_details;
-            if (Array.isArray(entityDetails)) {
-              const cat: PaymentMethodCategory | null = rawType.includes("upi")
-                ? "UPI"
-                : rawType.includes("paylater") || rawType.includes("pay_later") || rawType.includes("cardless")
-                  ? "PAY_LATER"
-                  : rawType.includes("emi")
-                    ? "EMI"
-                    : rawType.includes("netbanking") || rawType === "nb"
-                      ? "NETBANKING"
-                      : rawType.includes("wallet") || rawType === "app"
-                        ? "WALLET"
-                        : rawType.includes("card")
-                          ? "CARD"
-                          : null;
-              if (cat) {
-                const target =
-                  cat === "UPI"
-                    ? upi
-                    : cat === "CARD"
-                      ? cards
-                      : cat === "NETBANKING"
-                        ? netbanking
-                        : cat === "WALLET"
-                          ? wallets
-                          : cat === "PAY_LATER"
-                            ? payLater
-                            : emi;
-                addModeRows(cat, target, entityDetails);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        this.cfLogger.debug(
-          { err: err instanceof Error ? err.message : "unknown" },
-          "Cashfree eligibility check skipped",
-        );
-      }
-    }
-
-    const fallback = standardCashfreeCatalog(environment);
-    const dedupedUpi = dedupeChoices(upi.length > 0 ? upi : fallback.upi);
-    const dedupedCards = dedupeChoices(cards.length > 0 ? cards : fallback.cards);
-    const dedupedNb = dedupeChoices(netbanking);
-    const dedupedWallets = dedupeChoices(
-      wallets.length > 0 ? wallets : hasSessionData ? [] : fallback.wallets,
-    );
-    const dedupedPayLater = dedupeChoices(
-      payLater.length > 0 ? payLater : hasSessionData ? [] : fallback.payLater,
-    );
-    const dedupedEmi = dedupeChoices(emi);
-
-    const enabledSet = new Set<PaymentMethodCategory>(eligibleTypes);
-    if (dedupedUpi.length > 0) enabledSet.add("UPI");
-    if (dedupedCards.length > 0) enabledSet.add("CARD");
-    if (dedupedNb.length > 0 || !hasSessionData) enabledSet.add("NETBANKING");
-    if (dedupedWallets.length > 0) enabledSet.add("WALLET");
-    if (dedupedPayLater.length > 0) enabledSet.add("PAY_LATER");
-    if (dedupedEmi.length > 0) enabledSet.add("EMI");
-
-    const source: PaymentOptionsResult["source"] =
-      hasSessionData && hasEligibilityData
-        ? "cashfree_hybrid"
-        : hasSessionData
-          ? "cashfree_session"
-          : hasEligibilityData
-            ? "cashfree_eligibility"
-            : "catalog";
-
-    return {
+  async getPaymentOptions(params: PaymentOptionsParams = {}): Promise<PaymentOptionsResult> {
+    const result: PaymentOptionsResult = {
       gateway: this.gatewayName,
-      environment,
-      source,
-      enabledModes: Array.from(enabledSet),
-      upi: dedupedUpi,
-      cards: dedupedCards,
-      netbanking: dedupedNb,
-      wallets: dedupedWallets,
-      payLater: dedupedPayLater,
-      emi: dedupedEmi,
+      environment: env.CASHFREE_URL === "https://api.cashfree.com" ? "production" : "sandbox",
+      source: "catalog",
+      enabledModes: [], upi: [], cards: [], netbanking: [], wallets: [], payLater: [], emi: [],
     };
+    if (!this.isConfigured() || !params.amount || params.amount < 1) return result;
+    const groups = new Map<string, PaymentMethodCategory>([
+      ["upi", "UPI"], ["credit_card", "CARD"], ["debit_card", "CARD"],
+      ["prepaid_card", "CARD"], ["netbanking", "NETBANKING"], ["wallet", "WALLET"],
+      ["paylater", "PAY_LATER"], ["credit_card_emi", "EMI"], ["debit_card_emi", "EMI"],
+      ["cardless_emi", "EMI"],
+    ]);
+    const choices: Record<PaymentMethodCategory, PaymentOptionChoice[]> = {
+      UPI: result.upi, CARD: result.cards, NETBANKING: result.netbanking,
+      WALLET: result.wallets, PAY_LATER: result.payLater, EMI: result.emi,
+    };
+    try {
+      const raw = await this.request("/eligibility/payment_methods", {
+        queries: {
+          amount: params.amount,
+          ...(params.customerId && params.customerPhone ? {
+            customer_details: { customer_id: params.customerId, customer_phone: params.customerPhone },
+          } : {}),
+        },
+      });
+      if (!Array.isArray(raw)) return result;
+      result.source = "cashfree_eligibility";
+      for (const entry of raw) {
+        const category = groups.get(entry?.entity_value);
+        if (!category || entry.eligibility !== true) continue;
+        const methods = entry.entity_details?.payment_method_details;
+        if (!Array.isArray(methods)) continue;
+        for (const method of methods) {
+          if (method?.eligibility !== true) continue;
+          const choice = normalizeChoice(category, method);
+          if (choice) choices[category].push(choice);
+        }
+      }
+      for (const category of Object.keys(choices) as PaymentMethodCategory[]) {
+        const rows = choices[category];
+        if (!rows.length) continue;
+        result.enabledModes.push(category);
+        rows.splice(0, rows.length, ...dedupeChoices(rows));
+      }
+    } catch {
+      // Only show shortcuts backed by eligibility. Hosted checkout remains available.
+      this.cfLogger.warn("Cashfree eligibility unavailable");
+    }
+    return result;
+  }
+
+  async resumeSession(orderId: string, bookingId: string, amount: number) {
+    const path = "/orders/" + id.parse(orderId);
+    try {
+      const order = orderSchema.parse(await this.request(path));
+      if (order.order_id !== orderId || order.customer_details.customer_id !== bookingId ||
+          order.order_amount !== amount || order.order_status !== "ACTIVE" || !order.payment_session_id) {
+        throw new ConflictError("Checkout unavailable. Check the latest payment status.");
+      }
+      // ACTIVE can still have an outstanding bank request. Never invite a second debit.
+      const attempts = z.array(z.object({ order_id: id, payment_status: z.string() }))
+        .parse(await this.request(path + "/payments"));
+      if (attempts.some(a => a.order_id !== orderId ||
+          !["FAILED", "USER_DROPPED", "CANCELLED", "VOID"].includes(a.payment_status))) {
+        throw new ConflictError("Payment is still being verified. Check status before trying again.");
+      }
+      return {
+        orderId,
+        paymentSessionId: order.payment_session_id,
+        environment: env.CASHFREE_URL === "https://api.cashfree.com" ? "production" as const : "sandbox" as const,
+      };
+    } catch (error) {
+      if (error instanceof ConflictError) throw error;
+      throw new ProviderUnavailableError("Cashfree");
+    }
   }
 
   async verifyPayment(
@@ -599,14 +451,13 @@ export class CashfreeAdapter implements IPaymentGateway {
           ? "FAILED"
           : "PENDING",
       };
-    const attempts = z
-      .array(paymentSchema)
-      .parse(await this.request(path + "/payments"));
-    const payment = attempts.find(
-      (a) =>
+    // An incomplete failed attempt must not invalidate another successful capture.
+    const attempts = z.array(z.unknown()).parse(await this.request(path + "/payments"));
+    const payment = attempts.map(row => paymentSchema.safeParse(row).data).find(
+      (a) => a &&
         a.order_id === orderId &&
         a.payment_status === "SUCCESS" &&
-        a.is_captured !== false &&
+        a.is_captured &&
         a.payment_currency === "INR" &&
         a.payment_amount === order.order_amount &&
         (!p.gatewayPaymentId || a.cf_payment_id === p.gatewayPaymentId),
@@ -723,6 +574,7 @@ export class CashfreeAdapter implements IPaymentGateway {
           merchantTxnId: ref.order_id,
           gatewayOrderId: ref.order_id,
           gatewayPaymentId: ref.cf_payment_id,
+          gatewayRefundId: ref.cf_refund_id,
           amount: ref.refund_amount,
           status: normalizedStatus,
         };

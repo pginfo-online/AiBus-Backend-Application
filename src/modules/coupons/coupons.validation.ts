@@ -2,8 +2,10 @@ import { z } from 'zod';
 import { CouponType } from '@prisma/client';
 
 export const listCouponsQuerySchema = z.object({
-  category: z.string().optional(),
+  category: z.string().trim().max(40).optional(),
   type: z.nativeEnum(CouponType).optional(),
+  q: z.string().trim().max(60).optional(),
+  sort: z.enum(['BEST_VALUE', 'EXPIRING_SOON', 'NEWEST']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

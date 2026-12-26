@@ -176,6 +176,7 @@ export declare class BookingsService {
         confirmed: boolean;
     } | {
         booking: {
+            couponCode: string | null;
             seats: {
                 id: string;
                 cancelledAt: Date | null;
@@ -268,7 +269,6 @@ export declare class BookingsService {
                 fare: import("@prisma/client/runtime/library").Decimal;
                 isAcSeat: boolean;
             }[];
-        } & {
             contactPhone: string;
             contactEmail: string;
             version: number;
@@ -439,7 +439,9 @@ export declare class BookingsService {
             status: import("@prisma/client").$Enums.PaymentStatus;
         }[];
     }>;
+    private sanitizeBookingOutput;
     getBooking(id: string, userId?: string): Promise<{
+        couponCode: string | null;
         seats: {
             id: string;
             cancelledAt: Date | null;
@@ -532,7 +534,6 @@ export declare class BookingsService {
             fare: import("@prisma/client/runtime/library").Decimal;
             isAcSeat: boolean;
         }[];
-    } & {
         contactPhone: string;
         contactEmail: string;
         version: number;
@@ -585,7 +586,8 @@ export declare class BookingsService {
         limit: number;
         cursor?: string;
         filter?: string;
-    }): Promise<({
+        q?: string;
+    }): Promise<(Omit<{
         seats: {
             id: string;
             cancelledAt: Date | null;
@@ -629,6 +631,8 @@ export declare class BookingsService {
             id: string;
             status: import("@prisma/client").$Enums.RefundStatus;
             amount: import("@prisma/client/runtime/library").Decimal;
+            gatewayRefundId: string | null;
+            createdAt: Date;
             completedAt: Date | null;
             destination: import("@prisma/client").$Enums.RefundDestination;
         }[];
@@ -684,10 +688,15 @@ export declare class BookingsService {
         ticketEnrichedAt: Date | null;
         walletAmount: import("@prisma/client/runtime/library").Decimal;
         contactName: string;
+        cancellationPolicy: import("@prisma/client/runtime/library").JsonValue | null;
+        pickupSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
+        dropoffSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
         confirmedAt: Date | null;
         cancelledAt: Date | null;
+    }, "dropoffSnapshot"> & {
+        couponCode: string | null;
     })[] | {
-        items: ({
+        items: (Omit<{
             seats: {
                 id: string;
                 cancelledAt: Date | null;
@@ -731,6 +740,8 @@ export declare class BookingsService {
                 id: string;
                 status: import("@prisma/client").$Enums.RefundStatus;
                 amount: import("@prisma/client/runtime/library").Decimal;
+                gatewayRefundId: string | null;
+                createdAt: Date;
                 completedAt: Date | null;
                 destination: import("@prisma/client").$Enums.RefundDestination;
             }[];
@@ -786,8 +797,13 @@ export declare class BookingsService {
             ticketEnrichedAt: Date | null;
             walletAmount: import("@prisma/client/runtime/library").Decimal;
             contactName: string;
+            cancellationPolicy: import("@prisma/client/runtime/library").JsonValue | null;
+            pickupSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
+            dropoffSnapshot: import("@prisma/client/runtime/library").JsonValue | null;
             confirmedAt: Date | null;
             cancelledAt: Date | null;
+        }, "dropoffSnapshot"> & {
+            couponCode: string | null;
         })[];
         nextCursor: string | null;
     }>;
@@ -808,6 +824,7 @@ export declare class BookingsService {
         PNRNo?: undefined;
     }>;
     lookupBooking(identifier: string, contact: string): Promise<{
+        couponCode: string | null;
         seats: {
             id: string;
             cancelledAt: Date | null;
@@ -877,7 +894,6 @@ export declare class BookingsService {
             fare: import("@prisma/client/runtime/library").Decimal;
             isAcSeat: boolean;
         }[];
-    } & {
         contactPhone: string;
         contactEmail: string;
         version: number;

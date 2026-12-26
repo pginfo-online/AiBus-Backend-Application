@@ -4,7 +4,7 @@ import { getPrismaClient } from "../../infrastructure/database";
 import { ConflictError, ValidationError } from "../../shared/errors";
 import { logger } from "../../infrastructure/logger";
 
-export function idempotencyMiddleware(ttlHours = 24) {
+export function idempotencyMiddleware(ttlHours = 24, { replayBody = true } = {}) {
   return async (
     req: Request,
     res: Response,
@@ -31,7 +31,7 @@ export function idempotencyMiddleware(ttlHours = 24) {
         throw new ConflictError("Idempotency key was used for another request");
       if (
         existing &&
-        existing.status === "RESOLVED" &&
+        replayBody && existing.status === "RESOLVED" &&
         existing.expiresAt > now
       ) {
         res.status(existing.responseCode || 200).json(existing.responseBody);
@@ -79,7 +79,9 @@ export function idempotencyMiddleware(ttlHours = 24) {
               ? {
                   status: "RESOLVED",
                   responseCode: res.statusCode,
-                  responseBody: body as any,
+                  // Checkout sessions must be revalidated against the hold and Cashfree.
+                  // Keep the key and request hash, never cache the SDK token.
+                  responseBody: replayBody ? body as any : null as any,
                   expiresAt: new Date(Date.now() + ttlHours * 3600000),
                 }
               : {

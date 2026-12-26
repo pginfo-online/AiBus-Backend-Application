@@ -25,7 +25,6 @@ export interface PaymentOptionChoice {
 export interface PaymentOptionsParams {
   amount?: number;
   currency?: string;
-  paymentSessionId?: string;
   customerId?: string;
   customerPhone?: string;
 }
@@ -118,6 +117,7 @@ export interface WebhookEventNormalized {
   merchantTxnId: string;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
+  gatewayRefundId?: string;
   amount?: number;
   status: 'SUCCESS' | 'FAILED' | 'PENDING' | 'IGNORED';
   rawPayload: unknown;
@@ -127,6 +127,11 @@ export interface IPaymentGateway {
   readonly gatewayName: GatewayName;
   isConfigured(): boolean;
   createPaymentIntent(params: PaymentIntentParams): Promise<PaymentIntentResult>;
+  resumeSession(orderId: string, bookingId: string, amount: number): Promise<{
+    orderId: string;
+    paymentSessionId: string;
+    environment: "sandbox" | "production";
+  }>;
   verifyPayment(params: VerifyPaymentParams): Promise<PaymentVerificationResult>;
   processRefund(params: ProcessRefundParams): Promise<RefundResult>;
   verifyWebhookSignature(rawBody: string, headers: Record<string, string | string[] | undefined>): boolean;

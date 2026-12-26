@@ -12,6 +12,7 @@ export declare class TicketsService {
         pdfUrl: string | null;
         generatedAt: Date;
         booking: {
+            couponCode: string | null;
             seats: {
                 id: string;
                 cancelledAt: Date | null;
@@ -67,7 +68,6 @@ export declare class TicketsService {
                 fare: import("@prisma/client/runtime/library").Decimal;
                 isAcSeat: boolean;
             }[];
-        } & {
             contactPhone: string;
             contactEmail: string;
             version: number;
@@ -126,6 +126,7 @@ export declare class TicketsService {
         pdfUrl: string | null;
         generatedAt: Date;
         booking: {
+            couponCode: string | null;
             seats: {
                 id: string;
                 cancelledAt: Date | null;
@@ -181,7 +182,6 @@ export declare class TicketsService {
                 fare: import("@prisma/client/runtime/library").Decimal;
                 isAcSeat: boolean;
             }[];
-        } & {
             contactPhone: string;
             contactEmail: string;
             version: number;

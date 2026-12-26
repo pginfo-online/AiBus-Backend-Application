@@ -9,7 +9,6 @@ export const createPaymentIntentSchema = z.object({
 
 export const paymentOptionsQuerySchema = z.object({
   amount: z.coerce.number().positive().max(1_000_000).optional(),
-  paymentSessionId: z.string().min(8).max(512).optional(),
   bookingId: z.string().uuid().optional(),
 });
 

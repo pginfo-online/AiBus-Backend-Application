@@ -238,3 +238,37 @@ describe("Cashfree reconciliation", () => {
     });
   });
 });
+
+describe("Cashfree session recovery", () => {
+  const active = { ...order, order_status: "ACTIVE", payment_session_id: "new_token" };
+  it("opens the original order after a dropped or declined attempt", async () => {
+    const request = mock(active, ["USER_DROPPED", "FAILED"].map(payment_status => ({
+      order_id: order.order_id, payment_status,
+    })));
+    expect(await adapter.resumeSession(order.order_id, "customer", 10.01)).toMatchObject({
+      orderId: order.order_id, paymentSessionId: "new_token", environment: "sandbox",
+    });
+    expect(request.mock.calls.map(([c]) => c.method)).toEqual(["GET", "GET"]);
+  });
+  it.each(["PENDING", "NOT_ATTEMPTED", "SUCCESS", "UNKNOWN"])("blocks new attempts during %s", async payment_status => {
+    mock(active, [{ ...payment, payment_status }]);
+    await expect(adapter.resumeSession(order.order_id, "customer", 10.01)).rejects.toThrow(/verified/);
+  });
+  it.each([
+    { order_status: "PAID" }, { order_status: "EXPIRED" }, { order_status: "TERMINATED" },
+    { order_amount: 5 }, { customer_details: { customer_id: "someone_else" } },
+    { order_id: "different" }, { payment_session_id: null },
+  ])("does not hand out a session for %o", async change => {
+    const request = mock({ ...active, ...change });
+    await expect(adapter.resumeSession(order.order_id, "customer", 10.01)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it("requires explicit capture even on a paid order", async () => {
+    mock(order, [{ ...payment, is_captured: undefined }]);
+    expect((await adapter.verifyPayment(identity)).status).toBe("PENDING");
+  });
+  it("verifies success alongside an incomplete failed attempt", async () => {
+    mock(order, [{ payment_status: "FAILED", payment_amount: 0 }, payment]);
+    expect((await adapter.verifyPayment(identity)).success).toBe(true);
+  });
+});

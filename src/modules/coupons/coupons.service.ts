@@ -5,6 +5,11 @@ import { logger } from '../../infrastructure/logger';
 import { NotFoundError, ValidationError } from '../../shared/errors';
 import { ListCouponsQuery, ValidateCouponInput } from './coupons.validation';
 
+export interface CouponRouteRule {
+  fromCityId: number;
+  toCityId: number;
+}
+
 export interface FormattedCoupon {
   id: string;
   code: string;
@@ -15,11 +20,24 @@ export interface FormattedCoupon {
   value: number;
   maxDiscount?: number | null;
   minOrderValue?: number | null;
+  usageLimitPerUser?: number | null;
+  applicableRoutes?: CouponRouteRule[] | null;
+  applicableOperators?: string[] | null;
+  isExpiringSoon: boolean;
+  userUsedCount?: number;
+  userRemainingUses?: number | null;
   discountBadge: string;
   validUntil: string;
   formattedExpiry: string;
   description: string;
   termsAndConditions: string[];
+}
+
+export interface UserSavingsSummary {
+  totalCouponSavings: number;
+  totalTripsWithSavings: number;
+  walletBalance: number;
+  usedCouponCodes: string[];
 }
 
 export class CouponsService {
@@ -53,12 +71,12 @@ export class CouponsService {
     const minOrder = coupon?.minOrderValue ? Number(coupon.minOrderValue) : 0;
 
     if (isPct) {
-      terms.push(`Use code ${code} to get ${val}% ${maxD ? `upto ₹${maxD} ` : ''}discount on bus bookings.`);
+      terms.push(`Use code ${code} to get ${val}% ${maxD ? `up to ₹${maxD} ` : ''}discount on bus bookings.`);
     } else {
       terms.push(`Use code ${code} to get flat ₹${val} discount on bus bookings.`);
     }
 
-    if (minOrder) terms.push(`Offer applicable for minimum ticket value of Rs ${minOrder}.`);
+    if (minOrder) terms.push(`Offer applicable for minimum ticket value of ₹${minOrder}.`);
     terms.push('Offer valid only for bus ticket bookings on AiBus mobile app and website.');
 
     if (coupon?.usageLimitPerUser) terms.push(`Sign in to use this code. Limit of ${coupon.usageLimitPerUser} per account.`);
@@ -69,23 +87,44 @@ export class CouponsService {
   /**
    * Helper to format a coupon record for consistent mobile client consumption
    */
-  public formatCoupon(c: any): FormattedCoupon {
+  public formatCoupon(c: any, userUsedCount?: number): FormattedCoupon {
     const val = Number(c.value);
     const isPct = c.type === CouponType.PERCENTAGE;
     const maxD = c.maxDiscount ? Number(c.maxDiscount) : null;
+    const minOrder = c.minOrderValue ? Number(c.minOrderValue) : null;
+    const perUserLimit = c.usageLimitPerUser ? Number(c.usageLimitPerUser) : null;
 
     let discountBadge = isPct ? `${val}% OFF` : `₹${val} OFF`;
     if (isPct && maxD) {
       discountBadge = `UPTO ₹${maxD} OFF`;
     }
 
-    const title = c.description || (isPct ? `Save ${val}% on bus tickets` : `Save flat Rs ${val} on bus tickets`);
-    const subtitle = c.minOrderValue ? `Min. booking amount ₹${Number(c.minOrderValue)}` : 'No minimum booking amount';
+    const title = c.description || (isPct ? `Save ${val}% on bus tickets` : `Save flat ₹${val} on bus tickets`);
+    const subtitle = minOrder ? `Min. booking amount ₹${minOrder}` : 'No minimum booking amount';
 
     const expiryDate = new Date(c.validUntil);
     const formattedExpiry = 'Valid till ' + expiryDate.toLocaleDateString('en-IN', {
       day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
     });
+    const hoursRemaining = (expiryDate.getTime() - Date.now()) / (1000 * 60 * 60);
+    const isExpiringSoon = hoursRemaining > 0 && hoursRemaining <= 72;
+
+    const rawRoutes = Array.isArray(c.applicableRoutes)
+      ? c.applicableRoutes
+          .map((r: any) => ({
+            fromCityId: Number(r?.fromCityId),
+            toCityId: Number(r?.toCityId),
+          }))
+          .filter((r: CouponRouteRule) => Number.isFinite(r.fromCityId) && Number.isFinite(r.toCityId))
+      : null;
+    const rawOperators = Array.isArray(c.applicableOperators)
+      ? c.applicableOperators.map((op: unknown) => String(op).trim()).filter(Boolean)
+      : null;
+
+    const userRemainingUses =
+      userUsedCount !== undefined && perUserLimit !== null
+        ? Math.max(0, perUserLimit - userUsedCount)
+        : null;
 
     return {
       id: c.id,
@@ -96,7 +135,12 @@ export class CouponsService {
       type: c.type,
       value: val,
       maxDiscount: maxD,
-      minOrderValue: c.minOrderValue ? Number(c.minOrderValue) : null,
+      minOrderValue: minOrder,
+      usageLimitPerUser: perUserLimit,
+      applicableRoutes: rawRoutes && rawRoutes.length > 0 ? rawRoutes : null,
+      applicableOperators: rawOperators && rawOperators.length > 0 ? rawOperators : null,
+      isExpiringSoon,
+      ...(userUsedCount !== undefined ? { userUsedCount, userRemainingUses } : {}),
       discountBadge,
       validUntil: c.validUntil.toISOString(),
       formattedExpiry,
@@ -108,7 +152,15 @@ export class CouponsService {
   /**
    * List all active, valid coupons for mobile display
    */
-  public async listActiveCoupons(query: ListCouponsQuery): Promise<{ items: FormattedCoupon[]; total: number }> {
+  public async listActiveCoupons(
+    query: ListCouponsQuery,
+    userId?: string
+  ): Promise<{ items: FormattedCoupon[]; total: number }> {
+    const normalizedCategory = query.category?.trim().toLowerCase();
+    if (normalizedCategory && normalizedCategory !== 'all' && normalizedCategory !== 'bus') {
+      return { items: [], total: 0 };
+    }
+
     const prisma = getPrismaClient();
     const now = new Date();
 
@@ -123,6 +175,25 @@ export class CouponsService {
       where.type = query.type;
     }
 
+    if (query.q && query.q.trim()) {
+      const term = query.q.trim();
+      where.AND = [
+        {
+          OR: [
+            { code: { contains: term, mode: 'insensitive' } },
+            { description: { contains: term, mode: 'insensitive' } },
+          ],
+        },
+      ];
+    }
+
+    const orderBy: Prisma.CouponOrderByWithRelationInput[] =
+      query.sort === 'EXPIRING_SOON'
+        ? [{ validUntil: 'asc' }, { value: 'desc' }, { id: 'asc' }]
+        : query.sort === 'NEWEST'
+          ? [{ createdAt: 'desc' }, { id: 'asc' }]
+          : [{ type: 'asc' }, { value: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }];
+
     const skip = (query.page - 1) * query.limit;
     const take = query.limit;
 
@@ -132,12 +203,29 @@ export class CouponsService {
         where,
         skip,
         take,
-        orderBy: [{ type: 'asc' }, { value: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+        orderBy,
       }),
     ]);
 
+    const usageByCouponId = new Map<string, number>();
+    if (userId && coupons.length > 0) {
+      const usages = await prisma.couponUsage.groupBy({
+        by: ['couponId'],
+        where: {
+          userId,
+          couponId: { in: coupons.map((c) => c.id) },
+        },
+        _count: { _all: true },
+      });
+      for (const row of usages) {
+        usageByCouponId.set(row.couponId, row._count._all);
+      }
+    }
+
     return {
-      items: coupons.map((c) => this.formatCoupon(c)),
+      items: coupons.map((c) =>
+        this.formatCoupon(c, userId ? (usageByCouponId.get(c.id) ?? 0) : undefined)
+      ),
       total,
     };
   }
@@ -145,7 +233,7 @@ export class CouponsService {
   /**
    * Get single coupon details by code
    */
-  public async getCouponByCode(code: string): Promise<FormattedCoupon> {
+  public async getCouponByCode(code: string, userId?: string): Promise<FormattedCoupon> {
     const prisma = getPrismaClient();
     const normalizedCode = code.trim().toUpperCase();
 
@@ -159,7 +247,60 @@ export class CouponsService {
       throw new NotFoundError('Coupon');
     }
 
-    return this.formatCoupon(coupon);
+    const userUsedCount = userId
+      ? await prisma.couponUsage.count({ where: { couponId: coupon.id, userId } })
+      : undefined;
+
+    return this.formatCoupon(coupon, userUsedCount);
+  }
+
+  /**
+   * Real customer coupon savings summary for Offers hub
+   */
+  public async getUserSavingsSummary(userId?: string): Promise<UserSavingsSummary> {
+    if (!userId) {
+      return {
+        totalCouponSavings: 0,
+        totalTripsWithSavings: 0,
+        walletBalance: 0,
+        usedCouponCodes: [],
+      };
+    }
+
+    const prisma = getPrismaClient();
+    const [user, savingsAgg, usages] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { walletBalance: true },
+      }),
+      prisma.booking.aggregate({
+        where: {
+          userId,
+          cancelledAt: null,
+          status: 'CONFIRMED',
+          discountAmount: { gt: 0 },
+        },
+        _sum: { discountAmount: true },
+        _count: { _all: true },
+      }),
+      prisma.couponUsage.findMany({
+        where: { userId },
+        select: { coupon: { select: { code: true } } },
+        orderBy: { appliedAt: 'desc' },
+        take: 25,
+      }),
+    ]);
+
+    const usedCouponCodes = Array.from(
+      new Set(usages.map((u) => u.coupon.code.toUpperCase()).filter(Boolean))
+    );
+
+    return {
+      totalCouponSavings: Math.round(Number(savingsAgg._sum.discountAmount ?? 0) * 100) / 100,
+      totalTripsWithSavings: savingsAgg._count._all,
+      walletBalance: Math.round(Number(user?.walletBalance ?? 0) * 100) / 100,
+      usedCouponCodes,
+    };
   }
 
   /**

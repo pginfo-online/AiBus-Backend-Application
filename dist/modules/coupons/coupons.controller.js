@@ -12,9 +12,11 @@ class CouponsController {
         try {
             const category = req.query.category ? String(req.query.category) : undefined;
             const type = req.query.type;
+            const q = req.query.q ? String(req.query.q) : undefined;
+            const sort = req.query.sort;
             const page = req.query.page ? parseInt(String(req.query.page), 10) : 1;
             const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 20;
-            const result = await this.service.listActiveCoupons({ category, type, page, limit });
+            const result = await this.service.listActiveCoupons({ category, type, q, sort, page, limit }, req.user?.sub);
             response_1.ApiResponse.paginated(res, result.items, {
                 total: result.total,
                 page,
@@ -28,10 +30,19 @@ class CouponsController {
             next(error);
         }
     };
+    getSavingsSummary = async (req, res, next) => {
+        try {
+            const summary = await this.service.getUserSavingsSummary(req.user?.sub);
+            response_1.ApiResponse.success(res, summary, 'Savings summary retrieved successfully');
+        }
+        catch (error) {
+            next(error);
+        }
+    };
     getCouponByCode = async (req, res, next) => {
         try {
             const code = String(req.params.code);
-            const coupon = await this.service.getCouponByCode(code);
+            const coupon = await this.service.getCouponByCode(code, req.user?.sub);
             response_1.ApiResponse.success(res, coupon, 'Coupon retrieved successfully');
         }
         catch (error) {

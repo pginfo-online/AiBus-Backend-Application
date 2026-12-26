@@ -159,6 +159,11 @@ class TicketsService {
             "CANCELLED",
             "REFUNDED",
         ].includes(booking.status);
+        const rawDropoff = booking.dropoffSnapshot;
+        const bookingWithCoupon = {
+            ...booking,
+            couponCode: rawDropoff?.couponMetadata?.code?.trim()?.toUpperCase() || null,
+        };
         return {
             id: booking.ticket?.id || booking.id,
             bookingId: booking.id,
@@ -171,7 +176,7 @@ class TicketsService {
             status: booking.status,
             pdfUrl: booking.ticket?.pdfUrl || null,
             generatedAt: booking.ticket?.generatedAt || booking.confirmedAt || booking.createdAt,
-            booking,
+            booking: bookingWithCoupon,
         };
     }
     async getTicketByTicketNumber(ticketNumber, userId) {

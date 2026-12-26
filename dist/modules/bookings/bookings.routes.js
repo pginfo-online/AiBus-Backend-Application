@@ -14,7 +14,14 @@ bookingsRouter.post('/', middleware_1.optionalAuth, (0, middleware_1.idempotency
 // Consolidated checkout session (booking + payment intent in one atomic call)
 bookingsRouter.post('/checkout-session', middleware_1.optionalAuth, (0, middleware_1.idempotencyMiddleware)(), (0, middleware_1.validate)({ body: bookings_validation_1.createCheckoutSessionSchema }), controller.createCheckoutSession);
 // Get current user's bookings (authenticated)
-bookingsRouter.get('/my-bookings', middleware_1.authenticate, (0, middleware_1.validate)({ query: zod_1.z.object({ limit: zod_1.z.coerce.number().int().min(1).max(100).optional(), cursor: zod_1.z.string().uuid().optional(), filter: zod_1.z.enum(['UPCOMING', 'PAST_TRIPS', 'CANCELLED']).optional() }) }), controller.getUserBookings);
+bookingsRouter.get('/my-bookings', middleware_1.authenticate, (0, middleware_1.validate)({
+    query: zod_1.z.object({
+        limit: zod_1.z.coerce.number().int().min(1).max(100).optional(),
+        cursor: zod_1.z.string().uuid().optional(),
+        filter: zod_1.z.enum(['UPCOMING', 'PAST_TRIPS', 'COMPLETED', 'CANCELLED', 'FAILED']).optional(),
+        q: zod_1.z.string().trim().max(80).optional(),
+    }),
+}), controller.getUserBookings);
 // Self-service booking lookup by Booking Number / Ticket No / PNR + Phone or Email
 bookingsRouter.post('/lookup', (0, middleware_1.validate)({ body: zod_1.z.object({ identifier: zod_1.z.string().trim().min(3).max(80), contact: zod_1.z.string().trim().min(5).max(254) }) }), controller.lookupBooking);
 // Check booking status against Hold ID or Booking ID (Mantis GDS /ota/bookingstatusv2)

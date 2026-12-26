@@ -592,6 +592,16 @@ export class BookingsService {
     return this.authorizeBooking(booking, !!where.id, userId);
   }
 
+  private sanitizeBookingOutput<T extends { dropoffSnapshot?: unknown }>(booking: T) {
+    const rawDropoff = booking.dropoffSnapshot as { couponMetadata?: { code?: string | null } } | null | undefined;
+    const couponCode = rawDropoff?.couponMetadata?.code?.trim()?.toUpperCase() || null;
+    const { dropoffSnapshot: _dropoffSnapshot, ...rest } = booking;
+    return {
+      ...rest,
+      couponCode,
+    };
+  }
+
   public async getBooking(id: string, userId?: string) {
     const where = this.bookingKey(id);
     const booking = await getPrismaClient().booking.findUnique({
@@ -622,20 +632,41 @@ export class BookingsService {
         refunds: true,
       },
     });
-    return this.authorizeBooking(booking, !!where.id, userId);
+    const authorized = this.authorizeBooking(booking, !!where.id, userId);
+    const rawDropoff = authorized.dropoffSnapshot as { couponMetadata?: { code?: string | null } } | null | undefined;
+    return {
+      ...authorized,
+      couponCode: rawDropoff?.couponMetadata?.code?.trim()?.toUpperCase() || null,
+    };
   }
 
-  public async getUserBookings(userId: string, options?: { limit: number; cursor?: string; filter?: string }) {
+  public async getUserBookings(userId: string, options?: { limit: number; cursor?: string; filter?: string; q?: string }) {
     const prisma = getPrismaClient();
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     const active: BookingStatus[] = [BookingStatus.HELD, BookingStatus.PAYMENT_PENDING, BookingStatus.PAYMENT_SUCCESS, BookingStatus.BOOKING_REQUESTED, BookingStatus.BOOKING_UNKNOWN, BookingStatus.CONFIRMED, BookingStatus.CANCELLATION_REQUESTED];
+    const failedStatuses: BookingStatus[] = [BookingStatus.PAYMENT_FAILED, BookingStatus.BOOKING_FAILED, BookingStatus.HOLD_EXPIRED, BookingStatus.REFUNDED];
     const filters = options?.filter === 'CANCELLED' ? { OR: [{ cancelledAt: { not: null } }, { status: BookingStatus.CANCELLED }] }
       : options?.filter === 'UPCOMING' ? { cancelledAt: null, journeyDate: { gte: today }, status: { in: active } }
+      : options?.filter === 'COMPLETED' ? { cancelledAt: null, status: BookingStatus.CONFIRMED, journeyDate: { lt: today } }
+      : options?.filter === 'FAILED' ? { cancelledAt: null, status: { in: failedStatuses } }
       : options?.filter === 'PAST_TRIPS' ? { cancelledAt: null, status: { not: BookingStatus.CANCELLED }, OR: [{ journeyDate: { lt: today } }, { status: { notIn: active } }] } : {};
+    const searchTerm = options?.q?.trim();
+    const searchFilter = searchTerm
+      ? {
+          OR: [
+            { bookingNumber: { contains: searchTerm, mode: 'insensitive' as const } },
+            { fromCityName: { contains: searchTerm, mode: 'insensitive' as const } },
+            { toCityName: { contains: searchTerm, mode: 'insensitive' as const } },
+            { operatorName: { contains: searchTerm, mode: 'insensitive' as const } },
+            { providerTicketNo: { contains: searchTerm, mode: 'insensitive' as const } },
+            { providerPnrNo: { contains: searchTerm, mode: 'insensitive' as const } },
+          ],
+        }
+      : {};
     const limit = options?.limit ?? 100;
     const rows = await prisma.booking.findMany({
-      where: { userId, ...filters },
-      omit: { passengerContext: true, pickupSnapshot: true, dropoffSnapshot: true, cancellationPolicy: true, idempotencyKey: true },
+      where: { userId, ...filters, ...searchFilter },
+      omit: { passengerContext: true, idempotencyKey: true },
       include: {
         seats: true,
         passengers: true,
@@ -658,13 +689,14 @@ export class BookingsService {
         },
         ticket: { select: { ticketNumber: true, pnrNumber: true, status: true } },
         cancellations: { select: { id: true, status: true, seatNos: true, refundAmount: true, chargeAmt: true, createdAt: true } },
-        refunds: { select: { id: true, amount: true, status: true, destination: true, completedAt: true } },
+        refunds: { select: { id: true, amount: true, status: true, destination: true, gatewayRefundId: true, createdAt: true, completedAt: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + (options ? 1 : 0),
       ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
     });
-    if (!options) return rows;
-    return { items: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
+    const sanitized = rows.map((row) => this.sanitizeBookingOutput(row));
+    if (!options) return sanitized;
+    return { items: sanitized.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
   }
 
   public async checkBookingStatus(
@@ -700,6 +732,7 @@ export class BookingsService {
           { providerPnrNo: { equals: cleanId, mode: 'insensitive' } },
         ],
       },
+      orderBy: { createdAt: 'desc' },
       include: {
         seats: true,
         passengers: true,
@@ -721,7 +754,11 @@ export class BookingsService {
       throw new NotFoundError('No booking matched those details');
     }
 
-    return booking;
+    const rawDropoff = booking.dropoffSnapshot as { couponMetadata?: { code?: string | null } } | null | undefined;
+    return {
+      ...booking,
+      couponCode: rawDropoff?.couponMetadata?.code?.trim()?.toUpperCase() || null,
+    };
   }
 
   private generateBookingNumber(): string {

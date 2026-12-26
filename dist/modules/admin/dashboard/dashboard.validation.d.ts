@@ -3,11 +3,11 @@ export declare const dashboardOverviewQuerySchema: z.ZodObject<{
     period: z.ZodDefault<z.ZodOptional<z.ZodEnum<{
         "7d": "7d";
         custom: "custom";
+        all: "all";
         today: "today";
         "30d": "30d";
         "90d": "90d";
         "1y": "1y";
-        all: "all";
     }>>>;
     startDate: z.ZodOptional<z.ZodString>;
     endDate: z.ZodOptional<z.ZodString>;

@@ -6,6 +6,12 @@ export declare const listCouponsQuerySchema: z.ZodObject<{
         FLAT: "FLAT";
         CASHBACK: "CASHBACK";
     }>>;
+    q: z.ZodOptional<z.ZodString>;
+    sort: z.ZodOptional<z.ZodEnum<{
+        BEST_VALUE: "BEST_VALUE";
+        EXPIRING_SOON: "EXPIRING_SOON";
+        NEWEST: "NEWEST";
+    }>>;
     page: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
     limit: z.ZodDefault<z.ZodCoercedNumber<unknown>>;
 }, z.core.$strip>;

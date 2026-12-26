@@ -177,6 +177,55 @@ async function agent(mode) {
   return agent.id;
 }
 
+function signedDelivery(raw) {
+  const ts = String(Date.now());
+  const signature = require("node:crypto")
+    .createHmac("sha256", e.CASHFREE_CLIENT_SECRET)
+    .update(ts + raw)
+    .digest("base64");
+  return async (tamper = false) => {
+    const r = await fetch(base + "payments/webhook/cashfree", {
+      method: "POST",
+      body: tamper ? raw + " " : raw,
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-timestamp": ts,
+        "x-webhook-signature": signature,
+      },
+    });
+    assert.equal(r.status, tamper ? 403 : 200);
+  };
+}
+
+// Exercise the callback path with sandbox identifiers from this test's own refund.
+async function refundCallback(bookingId) {
+  const refund = await until(() => db.refund.findFirst({
+    where: { bookingId, gatewayRefundId: { not: null }, destination: "ORIGINAL_PAYMENT_METHOD" },
+    include: { payment: true },
+  }));
+  const eventId = "cashfree-refund-" + refund.gatewayRefundId + "-SUCCESS";
+  const webhook = signedDelivery(JSON.stringify({
+    type: "REFUND_STATUS_WEBHOOK",
+    data: { refund: {
+      order_id: refund.payment.gatewayOrderId,
+      refund_id: refund.id.replaceAll("-", ""),
+      cf_refund_id: refund.gatewayRefundId,
+      cf_payment_id: refund.payment.gatewayPaymentId,
+      refund_status: "SUCCESS",
+      refund_amount: Number(refund.amount),
+      refund_currency: "INR",
+    } },
+  }));
+  await webhook(true);
+  await Promise.all([webhook(), webhook(), webhook()]);
+  await until(() => db.webhookEvent.findFirst({ where: { eventId, processed: true } }));
+  const settled = await db.refund.findUniqueOrThrow({ where: { id: refund.id } });
+  assert.equal(settled.status, "COMPLETED");
+  assert.equal(settled.gatewayRefundId, refund.gatewayRefundId);
+  console.log("Refund tampering rejected and duplicate callbacks reconciled");
+}
+
 async function wallet() {
   const uid = (await call("users/profile")).id;
   const initial = await db.user.findUniqueOrThrow({ where: { id: uid } });
@@ -204,23 +253,7 @@ async function wallet() {
       },
     },
   });
-  const ts = String(Date.now());
-  const signature = require("node:crypto")
-    .createHmac("sha256", e.CASHFREE_CLIENT_SECRET)
-    .update(ts + raw)
-    .digest("base64");
-  const webhook = async () => {
-    const r = await fetch(base + "payments/webhook/cashfree", {
-      method: "POST",
-      body: raw,
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-timestamp": ts,
-        "x-webhook-signature": signature,
-      },
-    });
-    assert.equal(r.status, 200);
-  };
+  const webhook = signedDelivery(raw);
   await Promise.all([
     webhook(),
     call("users/wallet/topup/verify", {
@@ -491,10 +524,10 @@ async function run() {
     merchantTxnId: intent.merchantTxnId,
     gatewayOrderId: intent.gatewayOrderId,
   };
-  assert.deepEqual(
-    (await call("payments/resume", params)).sdkPayload,
-    intent.sdkPayload,
-  );
+  const resumed = await call("payments/resume", params);
+  assert.equal(resumed.sdkPayload.orderId, intent.sdkPayload.orderId);
+  assert.equal(resumed.sdkPayload.environment, "sandbox");
+  assert(resumed.sdkPayload.paymentSessionId);
   const html = await fetch(base + "payments/checkout/" + intent.merchantTxnId);
   assert.equal(html.status, 200);
   assert((await html.text()).includes("sdk.cashfree.com"));
@@ -504,7 +537,7 @@ async function run() {
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
   }
-  await pay(intent);
+  await pay(resumed);
   console.log("Submitted sandbox payment");
   await until(
     async () =>
@@ -553,6 +586,7 @@ async function run() {
     console.log("Settled wallet 50 and Cashfree 160");
     return;
   }
+  if (process.argv[4] === "refund-callback") await refundCallback(booking.id);
   const refund = await until(() =>
     db.refund.findFirst({
       where: { bookingId: booking.id, status: "COMPLETED" },

@@ -27,6 +27,7 @@ export class BookingsController {
     try {
       const userId = (req as any).user?.sub;
       const agentId = (req as any).agentId;
+      res.setHeader('Cache-Control', 'no-store');
       const expected = req.get('X-Cashfree-Environment');
       const actual = env.CASHFREE_URL === 'https://api.cashfree.com' ? 'production' : 'sandbox';
       if (expected && expected !== actual)
@@ -114,9 +115,17 @@ export class BookingsController {
   public getUserBookings = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const userId = (req as any).user.sub;
-      const bookings = await this.bookingsService.getUserBookings(userId, req.query.limit || req.query.cursor || req.query.filter ? {
-        limit: Number(req.query.limit || 20), cursor: req.query.cursor as string | undefined, filter: req.query.filter as string | undefined,
-      } : undefined);
+      const bookings = await this.bookingsService.getUserBookings(
+        userId,
+        req.query.limit || req.query.cursor || req.query.filter || req.query.q
+          ? {
+              limit: Number(req.query.limit || 20),
+              cursor: req.query.cursor as string | undefined,
+              filter: req.query.filter as string | undefined,
+              q: req.query.q ? String(req.query.q) : undefined,
+            }
+          : undefined,
+      );
       ApiResponse.success(res, bookings);
     } catch (error) {
       next(error);
