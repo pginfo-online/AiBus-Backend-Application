@@ -1,5 +1,4 @@
-
-
+#### scneraio 1 
 
 
 ## Edit the production .env
@@ -9,15 +8,7 @@ systemctl restart aibus-api
 ## curl -fsS https://api.aibus.store/health/ready
 
 
-
-
-
-## Deploy newly published code
-Push your changes to main in the GitHub repository, then run this on the VPS:
-## ---> /var/www/aibus-api/deploy-main
-
-/var/www/aibus-api/deploy-main
-
+### scneraio 2 
 
 
 
@@ -28,3 +19,21 @@ cd /Users/worknai/Documents/2030/jan/AiBusNew/baceknd
 npm run build
 npm test
 
+
+Step 2: push the updated code
+
+Step 3: Audit Production Environment Variables
+
+nano /var/www/aibus-api/.env
+
+Step 4: Deploy on the VPS
+
+/var/www/aibus-api/deploy-main
+
+Step 5: Post-Deploy Verification & Smoke Checks
+
+curl -fsS https://api.aibus.store/health/ready
+
+  
+
+  
